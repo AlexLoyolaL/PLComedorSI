@@ -417,7 +417,7 @@ function AdminViandasInner() {
 
           {manualAdds.length > 0 && (
             <>
-              <hr style={{ margin: "12px 0", borderColor: "#334" }} />
+              <hr style={{ margin: "12px 0", borderColor: "var(--border)" }} />
               <div style={{ fontWeight: 600, marginBottom: 4 }}>
                 Detalle de cargas de hoy
               </div>

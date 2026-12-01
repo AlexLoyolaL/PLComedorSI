@@ -20,6 +20,7 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import { resolveMemberDni } from "../lib/memberId";
 import { isMemberAlertActive, memberProfileFromData, residencyLabel } from "../lib/members";
 import type { MemberAlert, MemberProfile } from "../lib/members";
+import { viandaDifferentialAmount } from "../lib/viandaPricing";
 
 type Row = {
   id: string;
@@ -110,6 +111,9 @@ export default function Caja() {
   const pagoRef = useRef<HTMLInputElement>(null); 
 
   const ready = useMemo(() => !!memberId && !!order, [memberId, order]);
+  const expectedDifferentialAmount = order && memberProfile?.dni === memberId
+    ? viandaDifferentialAmount(todayKey(), order.dest.mode, "EFECTIVO", memberProfile.residencyStatus)
+    : null;
 
   const [rows, setRows] = useState<Row[]>([]);
   const [editingSale, setEditingSale] = useState<Row | null>(null);
@@ -709,24 +713,24 @@ export default function Caja() {
 
   return (
     <div style={{ padding: "0 16px" }}>
-      <div style={{ display: "flex", gap: 12, marginBottom: 20, borderBottom: "2px solid #e2e8f0", paddingBottom: 8 }}>
-        <button onClick={() => setActiveTab("caja_rapida")} style={{ padding: "8px 16px", fontWeight: "bold", borderRadius: "4px 4px 0 0", background: activeTab === "caja_rapida" ? "#3b82f6" : "transparent", color: activeTab === "caja_rapida" ? "#fff" : "#4a5568", border: "none", cursor: "pointer" }}>
+      <div className="section-tabs caja-section-tabs">
+        <button className={`tab ${activeTab === "caja_rapida" ? "active" : ""}`} onClick={() => setActiveTab("caja_rapida")}>
           🛒 Caja Rápida Diaria
         </button>
-        <button onClick={() => setActiveTab("venta_lotes")} style={{ padding: "8px 16px", fontWeight: "bold", borderRadius: "4px 4px 0 0", background: activeTab === "venta_lotes" ? "#10b981" : "transparent", color: activeTab === "venta_lotes" ? "#fff" : "#4a5568", border: "none", cursor: "pointer" }}>
+        <button className={`tab ${activeTab === "venta_lotes" ? "active" : ""}`} onClick={() => setActiveTab("venta_lotes")}>
           📅 Vender Lote Mensual (Mercado Pago)
         </button>
       </div>
 
       {activeTab === "caja_rapida" ? (
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(400px, 1fr) 2fr", gap: 16 }}>
+        <div className="caja-layout">
           <div style={{ display: "grid", gap: 16 }}>
-            <div style={{ padding: '8px 12px', borderRadius: '8px', background: isOnline ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)', border: `1px solid ${isOnline ? '#22c55e' : '#ef4444'}`, display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div style={{ width: 12, height: 12, borderRadius: '50%', background: isOnline ? '#22c55e' : '#ef4444', boxShadow: isOnline ? '0 0 8px #22c55e' : '0 0 8px #ef4444' }} />
-              <span style={{ fontWeight: 600, color: isOnline ? '#22c55e' : '#ef4444' }}>{isOnline ? "SISTEMA ONLINE" : "SISTEMA OFFLINE"}</span>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', background: isOnline ? 'var(--ok-bg)' : 'var(--danger-bg)', border: `1px solid ${isOnline ? 'var(--ok)' : 'var(--danger)'}`, display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ width: 12, height: 12, borderRadius: '50%', background: isOnline ? 'var(--ok)' : 'var(--danger)', boxShadow: isOnline ? '0 0 8px var(--ok)' : '0 0 8px var(--danger)' }} />
+              <span style={{ fontWeight: 600, color: isOnline ? 'var(--ok)' : 'var(--danger)' }}>{isOnline ? "SISTEMA ONLINE" : "SISTEMA OFFLINE"}</span>
             </div>
 
-            {!isOnline && ( <div style={{ background: '#ef4444', color: '#fff', padding: '12px', borderRadius: '8px', fontWeight: 700, textAlign: 'center' }}>⚠️ ATENCIÓN: No hay internet. Las ventas se guardan localmente. <br/> NO CIERRE LA PESTAÑA.</div> )}
+            {!isOnline && ( <div style={{ background: 'var(--danger-bg)', color: 'var(--danger)', padding: '12px', borderRadius: '8px', fontWeight: 700, textAlign: 'center' }}>⚠️ ATENCIÓN: No hay internet. Las ventas se guardan localmente. <br/> NO CIERRE LA PESTAÑA.</div> )}
 
             <Card title="1) Escanear carnet">
               <div style={{ display: "grid", gap: 8 }}>
@@ -741,10 +745,10 @@ export default function Caja() {
                       {memberProfile?.profileStatus === "COMPLETO" ? residencyLabel(memberProfile.residencyStatus) : "Ficha incompleta"}
                     </span>
                   )}
-                  {isSubsidized && ( <span style={{ background: '#3b82f6', color: '#fff', padding: '2px 8px', borderRadius: 4, fontSize: 12, fontWeight: 'bold' }}>🎁 SUBVENCIONADO</span> )}
-                  {memberBundleRemaining !== null && ( <span style={{ background: '#10b981', color: '#fff', padding: '2px 8px', borderRadius: 4, fontSize: 12, fontWeight: 'bold' }}>🎟️ LOTE ACTIVO: {memberBundleRemaining} viandas</span> )}
+                  {isSubsidized && ( <span style={{ background: 'var(--info-bg)', color: 'var(--info)', padding: '2px 8px', borderRadius: 4, fontSize: 12, fontWeight: 'bold' }}>🎁 SUBVENCIONADO</span> )}
+                  {memberBundleRemaining !== null && ( <span style={{ background: 'var(--ok-bg)', color: 'var(--ok)', padding: '2px 8px', borderRadius: 4, fontSize: 12, fontWeight: 'bold' }}>🎟️ LOTE ACTIVO: {memberBundleRemaining} viandas</span> )}
                 </div>
-                {memberBundleRemaining !== null && memberBundleRemaining <= 3 && ( <div style={{ background: "rgba(239, 68, 68, 0.15)", border: "1px solid #ef4444", color: "#b91c1c", padding: 10, borderRadius: 6, fontWeight: "bold", marginTop: 8 }}>⚠️ ¡ATENCIÓN! Al socio le quedan solo {memberBundleRemaining} viandas en su lote. ¡Avisarle para renovar!</div> )}
+                {memberBundleRemaining !== null && memberBundleRemaining <= 3 && ( <div style={{ background: "var(--danger-bg)", border: "1px solid #ef4444", color: "var(--danger)", padding: 10, borderRadius: 6, fontWeight: "bold", marginTop: 8 }}>⚠️ ¡ATENCIÓN! Al socio le quedan solo {memberBundleRemaining} viandas en su lote. ¡Avisarle para renovar!</div> )}
                 {memberBundleRemaining === null && legacyBundleForMember && (
                   <div style={{ background: "rgba(245, 158, 11, 0.12)", border: "1px solid #f59e0b", padding: 10, borderRadius: 6, marginTop: 8 }}>
                     <div style={{ fontWeight: 700, marginBottom: 8 }}>
@@ -773,20 +777,26 @@ export default function Caja() {
             {!isSubsidized && memberBundleRemaining === null && (
               <Card title="3) Escanear Pago (QR)">
                 <div style={{ display: "grid", gap: 8 }}>
+                  {expectedDifferentialAmount !== null && (
+                    <div className="caja-vianda-tarifa">
+                      <span>Vianda · tarifa diferencial</span>
+                      <strong>${expectedDifferentialAmount.toLocaleString("es-AR")}</strong>
+                    </div>
+                  )}
                   <input ref={pagoRef} className="input" disabled={isLoading || !order} placeholder="Escaneá PAGO-EFECTIVO o PAGO-MP" value={paymentInput} onChange={(e) => { const v = e.target.value; setPaymentInput(v); if (hasEnter(v)) { const clean = v.replace(/[\r\n]+/g, " ").trim(); setPaymentInput(clean); handlePagoEnter(clean); } }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === "NumpadEnter") { e.preventDefault(); handlePagoEnter(paymentInput); } }} />
                   <div>Medio: <b>{paymentMethod || "-"}</b></div>
                 </div>
               </Card>
             )}
 
-            <Card title={(isSubsidized || memberBundleRemaining !== null) ? "3) Confirmar" : "4) Confirmar (Opcional si escaneó)"} right={<span style={{ color: "#9aa4c0" }}>Enter en “Pago” confirma.</span>}>
+            <Card title={(isSubsidized || memberBundleRemaining !== null) ? "3) Confirmar" : "4) Confirmar (Opcional si escaneó)"} right={<span style={{ color: "var(--muted)" }}>Enter en “Pago” confirma.</span>}>
               {dupInfo.needed ? ( <div className="panel" style={{ borderColor: "var(--warn)", background: "rgba(245,158,11,.08)", marginBottom: 10 }}><div style={{ fontWeight: 700, marginBottom: 6 }}>Doble compra detectada</div><div style={{ color: "var(--muted)", marginBottom: 10 }}>{dupInfo.message}</div><div style={{ display: "flex", gap: 8 }}><button className="button" disabled={isLoading} onClick={() => confirmIfReady(true)}>{isLoading ? "Procesando..." : "Permitir y confirmar (F2)"}</button><button className="button outline" disabled={isLoading} onClick={() => { setDupInfo({ needed: false, message: "" }); setTimeout(() => socioRef.current?.focus(), 50); }}>Cancelar</button></div></div> ) : ( <div style={{ color: "var(--muted)" }}>Si hay duplicado se mostrará un aviso.</div> )}
               <div style={{ marginTop: 8, display: "flex", gap: 8 }}><button className="button" disabled={!ready || isLoading || hasPendingAlert} onClick={() => confirmIfReady(false)}>{isLoading ? "Procesando..." : "Guardar Manualmente"}</button><button className="button outline" disabled={isLoading} onClick={() => { memberLookupRef.current += 1; setMemberInput(""); setOrderInput(""); setPaymentInput(""); setMemberId(""); setOrder(null); setIsSubsidized(false); setPaymentMethod(null); setMemberBundleRemaining(null); setMemberProfile(null); setMemberAlert(null); setMemberRecordStatus("IDLE"); setMemberAlertStatus("IDLE"); setAcknowledgedAlertKeys([]); setMsg(""); setDupInfo({ needed: false, message: "" }); socioRef.current?.focus(); }}>Limpiar</button></div>
               <div style={{ marginTop: 8, color: msg ? "var(--danger)" : "inherit", minHeight: 20 }}>{msg}</div>
             </Card>
           </div>
 
-          <div style={{ position: "sticky", top: 64, alignSelf: "start", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div className="caja-sales">
             <Card title="Ventas">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, fontWeight: 600, textAlign: "center" }}>
                 <div style={{ flex: 1, textAlign: "left" }}>MENU:&nbsp;<span style={{ fontWeight: 400 }}>{totalUsadas.MENU}{limits.MENU != null ? ` / ${limits.MENU} (quedan ${remainingViandas.MENU})` : " / –"}</span></div>
@@ -874,7 +884,7 @@ export default function Caja() {
                 </div>
               </div>
 
-              <div style={{ background: "rgba(245, 158, 11, 0.15)", padding: 12, borderRadius: 6, fontSize: 13, color: "#92400e", fontWeight: "bold" }}>
+              <div style={{ background: "var(--warn-bg)", padding: 12, borderRadius: 6, fontSize: 13, color: "var(--warn)", fontWeight: "bold" }}>
                 🔒 SEGURIDAD: Al generar el link, el sistema NO acredita las viandas. Se acreditarán automáticamente cuando el familiar/socio pague con éxito.
               </div>
 
@@ -884,19 +894,19 @@ export default function Caja() {
                 </div>
               )}
 
-              <button type="submit" className="button" style={{ background: "#3b82f6", color: "white", padding: "12px", fontWeight: "bold" }} disabled={loteLoading}>
+              <button type="submit" className="button" style={{ padding: "12px", fontWeight: "bold" }} disabled={loteLoading}>
                 {loteLoading ? "Conectando con Mercado Pago..." : "Generar Link de Pago 📱"}
               </button>
             </form>
 
             {generatedLink && (
-              <div style={{ marginTop: 20, padding: 16, border: "2px dashed #10b981", borderRadius: 8, background: "#f0fdf4", textAlign: "center" }}>
-                <h3 style={{ margin: "0 0 10px 0", color: "#065f46" }}>✅ ¡Link Generado con Éxito!</h3>
-                <p style={{ fontSize: 14, color: "#047857", marginBottom: 15 }}>Copiá este enlace y envialo por WhatsApp al familiar para que pague.</p>
+              <div style={{ marginTop: 20, padding: 16, border: "2px dashed #10b981", borderRadius: 8, background: "var(--ok-bg)", textAlign: "center" }}>
+                <h3 style={{ margin: "0 0 10px 0", color: "var(--ok)" }}>✅ ¡Link Generado con Éxito!</h3>
+                <p style={{ fontSize: 14, color: "var(--ok)", marginBottom: 15 }}>Copiá este enlace y envialo por WhatsApp al familiar para que pague.</p>
                 
-                <input type="text" readOnly value={generatedLink} style={{ width: "100%", padding: 10, borderRadius: 4, border: "1px solid #a7f3d0", marginBottom: 10, textAlign: "center", fontWeight: "bold" }} />
+                <input type="text" className="input" readOnly value={generatedLink} style={{ width: "100%", padding: 10, borderRadius: 4, marginBottom: 10, textAlign: "center", fontWeight: "bold" }} />
                 
-                <button className="button" style={{ background: "#10b981", color: "white", width: "100%" }} onClick={() => { navigator.clipboard.writeText(generatedLink); alert("¡Copiado al portapapeles!"); setLoteDni(""); setMontoPagado(""); setGeneratedLink(""); }}>
+                <button className="button" style={{ background: "var(--ok-bg)", color: "var(--ok)", width: "100%" }} onClick={() => { navigator.clipboard.writeText(generatedLink); alert("¡Copiado al portapapeles!"); setLoteDni(""); setMontoPagado(""); setGeneratedLink(""); }}>
                   📋 Copiar Link
                 </button>
               </div>

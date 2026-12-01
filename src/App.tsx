@@ -14,10 +14,37 @@ import SociosPage from "./pages/Socios";
 import Cobros from "./pages/Cobros";
 
 type Tab = "caja" | "cobros" | "cocina" | "super" | "admin" | "rendicion" | "gabinete" | "adminRoles" | "auditoria" | "listadoQR" | "socios";
+type Theme = "light" | "dark";
+const THEME_KEY = "puerto-libre.theme";
+
+function readTheme(): Theme {
+  try {
+    return window.localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
 
 export default function App() {
   const { user, role, loading, logout } = useAuth();
   const [tab, setTab] = useState<Tab>("caja");
+  const [theme, setTheme] = useState<Theme>(readTheme);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      // La selección sigue funcionando si el navegador restringe el almacenamiento.
+    }
+  }, [theme]);
+
+  const themeButton = (
+    <button type="button" className="button ghost theme-toggle" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}>
+      <span aria-hidden="true">{theme === "dark" ? "☀" : "☾"}</span>
+      {theme === "dark" ? "Modo claro" : "Modo oscuro"}
+    </button>
+  );
 
   // Redirección inteligente al iniciar sesión
   useEffect(() => {
@@ -43,7 +70,7 @@ export default function App() {
     );
   }
 
-  if (!user) return <Login />;
+  if (!user) return <><div className="theme-corner">{themeButton}</div><Login /></>;
 
   if (role === "unauthorized") {
     return (
@@ -107,11 +134,12 @@ export default function App() {
             }}
           />
           Puerto Libre
-          <span style={{ fontSize: 10, background: 'rgba(255,255,255,0.2)', padding: '2px 6px', borderRadius: 4, marginLeft: 8 }}>
+          <span className="app-role">
             {role?.toUpperCase()}
           </span>
         </div>
 
+        <nav className="app-nav" aria-label="Secciones">
         {canSeeCaja && (
           <button className={`tab ${tab === "caja" ? "active" : ""}`} onClick={() => setTab("caja")}>
             Caja
@@ -176,12 +204,13 @@ export default function App() {
             🧾 Cuotas y Servicios
           </button>
         )}
+        </nav>
 
-        <div className="fill" />
-        <span className="badge">{user.email}</span>
-        <button className="button ghost" onClick={logout}>
-          Salir
-        </button>
+        <div className="app-actions">
+          {themeButton}
+          <span className="badge app-account" title={user.email ?? undefined}>{user.email}</span>
+          <button className="button ghost" onClick={logout}>Salir</button>
+        </div>
       </div>
 
       <div style={{ padding: 16 }}>

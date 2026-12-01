@@ -358,16 +358,16 @@ export default function Supervisor() {
         )}
 
         {/* Sección Personas Únicas */}
-        <div className="panel" style={{ display: "flex", alignItems: "center", gap: 16, background: "rgba(34, 197, 94, 0.05)", borderColor: "#22c55e" }}>
+        <div className="panel" style={{ display: "flex", alignItems: "center", gap: 16, background: "rgba(34, 197, 94, 0.05)", borderColor: "var(--ok)" }}>
           <div>
-            <div style={{ fontWeight: 700, color: "#22c55e" }}>Personas Únicas Asistentes</div>
+            <div style={{ fontWeight: 700, color: "var(--ok)" }}>Personas Únicas Asistentes</div>
             <div style={{ fontSize: 13, color: "var(--muted)" }}>¿A cuántas personas diferentes le dimos de comer en estas fechas?</div>
           </div>
           <div style={{ marginLeft: "auto" }}>
             {uniqueCount !== null ? (
-              <span style={{ fontSize: 24, fontWeight: "bold", color: "#22c55e" }}>{uniqueCount} personas</span>
+              <span style={{ fontSize: 24, fontWeight: "bold", color: "var(--ok)" }}>{uniqueCount} personas</span>
             ) : (
-              <button className="button" style={{ background: "#22c55e" }} onClick={calculateUniqueUsers} disabled={calculatingExport}>
+              <button className="button" style={{ background: "var(--ok-bg)", color: "var(--ok)" }} onClick={calculateUniqueUsers} disabled={calculatingExport}>
                 Calcular Métrica Exacta
               </button>
             )}
@@ -380,8 +380,8 @@ export default function Supervisor() {
           {/* Gráfico 1: Ventas Diarias (Apilado) */}
           <div className="panel">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <div style={{ fontWeight: 700, color: "#fff" }}>Ventas Diarias (Auditoría)</div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer', color: '#fff' }}>
+              <div style={{ fontWeight: 700, color: "var(--text)" }}>Ventas Diarias (Auditoría)</div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer', color: 'var(--text)' }}>
                 <input 
                   type="checkbox" 
                   checked={showSubsidized} 
@@ -394,11 +394,11 @@ export default function Supervisor() {
             <div style={{ height: 260 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={dailyData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(204, 204, 204, 1)" />
-                  <XAxis dataKey="date" tick={{ fill: "#fff" }} />
-                  <YAxis allowDecimals={false} tick={{ fill: "#fff" }} />
-                  <Tooltip contentStyle={{ background: "rgba(18, 24, 42, 0.95)", border: "1px solid #334", color: "#fff" }} />
-                  <Legend wrapperStyle={{ color: "#fff", paddingTop: 10 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="date" tick={{ fill: "var(--muted)" }} />
+                  <YAxis allowDecimals={false} tick={{ fill: "var(--muted)" }} />
+                  <Tooltip contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", color: "var(--text)" }} />
+                  <Legend wrapperStyle={{ color: "var(--text)", paddingTop: 10 }} />
                   
                   {/* stackId agrupa las barras */}
                   <Bar dataKey="paid" stackId="a" fill="#10b981" name="Ventas Pagadas" />
@@ -411,7 +411,7 @@ export default function Supervisor() {
           </div>
 
           <div className="panel">
-            <div style={{ fontWeight: 700, marginBottom: 2, color: "#fff", textAlign: "center" }}>Subvencionados y Ventas</div>
+            <div style={{ fontWeight: 700, marginBottom: 2, color: "var(--text)", textAlign: "center" }}>Subvencionados y Ventas</div>
             <div style={{ color: "var(--muted)", fontSize: 12, textAlign: "center", marginBottom: 6 }}>
               Distribución para el rango {start} a {end}
             </div>
@@ -434,10 +434,10 @@ export default function Supervisor() {
                     </Pie>
                     <Tooltip
                       formatter={(value: any) => [`${value} platos`, "Cantidad"]}
-                      contentStyle={{ background: "rgba(18, 24, 42, 0.95)", border: "1px solid #334", borderRadius: 8, color: "#fff" }}
-                      itemStyle={{ color: "#fff" }}
+                      contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--text)" }}
+                      itemStyle={{ color: "var(--text)" }}
                     />
-                    <Legend wrapperStyle={{ color: "#fff", paddingTop: 10 }} />
+                    <Legend wrapperStyle={{ color: "var(--text)", paddingTop: 10 }} />
                   </PieChart>
                 </ResponsiveContainer>
               ) : (
@@ -450,15 +450,15 @@ export default function Supervisor() {
 
           {/* Gráfico 2: Rendición (Medios de Pago) */}
           <div className="panel">
-            <div style={{ fontWeight: 700, marginBottom: 8, color: "#fff" }}>Medios de Pago (Rendición)</div>
+            <div style={{ fontWeight: 700, marginBottom: 8, color: "var(--text)" }}>Medios de Pago (Rendición)</div>
             <div style={{ height: 260 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={dailyData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(204, 204, 204, 1)" />
-                  <XAxis dataKey="date" tick={{ fill: "#fff" }} />
-                  <YAxis allowDecimals={false} tick={{ fill: "#fff" }} />
-                  <Tooltip contentStyle={{ background: "rgba(18, 24, 42, 0.95)", border: "1px solid #334", color: "#fff" }} />
-                  <Legend wrapperStyle={{ color: "#fff", paddingTop: 10 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="date" tick={{ fill: "var(--muted)" }} />
+                  <YAxis allowDecimals={false} tick={{ fill: "var(--muted)" }} />
+                  <Tooltip contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", color: "var(--text)" }} />
+                  <Legend wrapperStyle={{ color: "var(--text)", paddingTop: 10 }} />
                   
                   {/* Estas barras van lado a lado para poder comparar */}
                   <Bar dataKey="cash" fill="#f59e0b" name="Ventas en Efectivo" />
@@ -470,7 +470,7 @@ export default function Supervisor() {
   
           {/* NUEVO Gráfico 3: Torta de Distribución */}
           <div className="panel">
-            <div style={{ fontWeight: 700, marginBottom: 8, color: "#fff", textAlign: "center" }}>Distribución de Platos</div>
+            <div style={{ fontWeight: 700, marginBottom: 8, color: "var(--text)", textAlign: "center" }}>Distribución de Platos</div>
             <div style={{ height: 260 }}>
               {pieData.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
@@ -489,10 +489,10 @@ export default function Supervisor() {
                       ))}
                     </Pie>
                     <Tooltip 
-                      contentStyle={{ background: "rgba(18, 24, 42, 0.95)", border: "1px solid #334", borderRadius: 8, color: "#fff" }} 
-                      itemStyle={{ color: "#fff" }}
+                      contentStyle={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--text)" }}
+                      itemStyle={{ color: "var(--text)" }}
                     />
-                    <Legend wrapperStyle={{ color: "#fff", paddingTop: 10 }} />
+                    <Legend wrapperStyle={{ color: "var(--text)", paddingTop: 10 }} />
                   </PieChart>
                 </ResponsiveContainer>
               ) : (

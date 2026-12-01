@@ -83,10 +83,10 @@ function AuditoriaInner() {
                         : row.realizadoPor || "N/A"}
                     </td>
                     <td>{row.totales.comensalesTotales}</td>
-                    <td style={{ color: "#10b981", fontWeight: "bold" }}>
+                    <td style={{ color: "var(--ok)", fontWeight: "bold" }}>
                       $ {row.totales.efectivoPesos.toLocaleString("es-AR")}
                     </td>
-                    <td style={{ color: "#8b5cf6", fontWeight: "bold" }}>
+                    <td style={{ color: "var(--violet)", fontWeight: "bold" }}>
                       $ {row.totales.mpPesos.toLocaleString("es-AR")}
                       {(row.totales.mpVentaDiariaPesos !== undefined || row.totales.mpVentaLotesPesos !== undefined) && (
                         <div style={{ color: "var(--muted)", fontSize: 11, fontWeight: 400 }}>

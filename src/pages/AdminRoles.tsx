@@ -114,7 +114,7 @@ function AdminRolesInner() {
       <Card title="Gestión de Permisos (God Mode)">
         
         <div className="panel" style={{ background: "rgba(59, 130, 246, 0.1)", borderColor: "#3b82f6", marginBottom: 16 }}>
-          <div style={{ fontWeight: "bold", color: "#3b82f6", marginBottom: 4 }}>📌 Procedimiento de Alta Segura</div>
+          <div style={{ fontWeight: "bold", color: "var(--info)", marginBottom: 4 }}>📌 Procedimiento de Alta Segura</div>
           <ol style={{ margin: 0, paddingLeft: 16, fontSize: 13, color: "var(--muted)" }}>
             <li>Pedile al nuevo operador que ingrese a la app con su cuenta de Google.</li>
             <li>Le va a aparecer la pantalla roja de "Acceso Denegado".</li>

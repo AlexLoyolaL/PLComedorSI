@@ -498,22 +498,22 @@ export default function Gabinete() {
   return (
     <div style={{ display: "grid", gap: 16 }}>
       {/* --- NAVEGADOR DE SOLAPAS --- */}
-      <div style={{ display: "flex", gap: 12, borderBottom: "2px solid #e2e8f0", paddingBottom: 8 }}>
+      <div className="section-tabs">
         <button
           onClick={() => setActiveTab("alta")}
-          style={{ padding: "8px 16px", fontWeight: "bold", borderRadius: "4px 4px 0 0", background: activeTab === "alta" ? "#3b82f6" : "transparent", color: activeTab === "alta" ? "#fff" : "#4a5568", border: "none", cursor: "pointer" }}
+          className={`tab ${activeTab === "alta" ? "active" : ""}`}
         >
           📋 Alta y Padrón
         </button>
         <button
           onClick={() => setActiveTab("alertas")}
-          style={{ padding: "8px 16px", fontWeight: "bold", borderRadius: "4px 4px 0 0", background: activeTab === "alertas" ? "#f59e0b" : "transparent", color: activeTab === "alertas" ? "#fff" : "#4a5568", border: "none", cursor: "pointer" }}
+          className={`tab ${activeTab === "alertas" ? "active" : ""}`}
         >
           ⚠️ Alertas
         </button>
         <button
           onClick={() => setActiveTab("analisis")}
-          style={{ padding: "8px 16px", fontWeight: "bold", borderRadius: "4px 4px 0 0", background: activeTab === "analisis" ? "#10b981" : "transparent", color: activeTab === "analisis" ? "#fff" : "#4a5568", border: "none", cursor: "pointer" }}
+          className={`tab ${activeTab === "analisis" ? "active" : ""}`}
         >
           📊 Análisis
         </button>
@@ -539,9 +539,9 @@ export default function Gabinete() {
                 </div>
 
                 <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--muted)" }}>
-                  <div style={{ flex: 1, borderBottom: "1px solid #e2e8f0" }} />
+                  <div style={{ flex: 1, borderBottom: "1px solid var(--border)" }} />
                   o
-                  <div style={{ flex: 1, borderBottom: "1px solid #e2e8f0" }} />
+                  <div style={{ flex: 1, borderBottom: "1px solid var(--border)" }} />
                 </div>
 
                 <div>
@@ -613,7 +613,7 @@ export default function Gabinete() {
                     {brokenMembers.map((m) => {
                       const match = m.id.match(/^(\d{7,8})(?!\d)/);
                       return (
-                        <div key={m.id} style={{ padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+                        <div key={m.id} style={{ padding: "4px 0", borderBottom: "1px solid var(--border)" }}>
                           <b>{m.lastName}, {m.name}</b> — DNI detectado: {match ? match[1] : "❓ no detectado"}
                         </div>
                       );
@@ -625,7 +625,7 @@ export default function Gabinete() {
                   </button>
 
                   {migrationLog.length > 0 && (
-                    <div style={{ maxHeight: 180, overflow: "auto", fontSize: 12, background: "rgba(0,0,0,0.15)", padding: 8, borderRadius: 6 }}>
+                    <div style={{ maxHeight: 180, overflow: "auto", fontSize: 12, background: "var(--surface)", padding: 8, borderRadius: 6 }}>
                       {migrationLog.map((line, i) => <div key={i}>{line}</div>)}
                     </div>
                   )}
@@ -656,7 +656,7 @@ export default function Gabinete() {
                     return (
                       <tr key={m.id} style={vencido ? { background: "rgba(239, 68, 68, 0.08)" } : undefined}>
                         <td><b>{m.lastName}, {m.name}</b></td>
-                        <td style={idRoto ? { color: "#f59e0b" } : undefined} title={idRoto ? "Código crudo sin vincular al DNI" : undefined}>
+                        <td style={idRoto ? { color: "var(--warn)" } : undefined} title={idRoto ? "Código crudo sin vincular al DNI" : undefined}>
                           {m.id}{idRoto && " ⚠️"}
                         </td>
                         {/* Mostramos fecha de alta */}
@@ -664,7 +664,7 @@ export default function Gabinete() {
                         {/* Mostramos vencimiento */}
                         <td>
                           {exp ? exp.toLocaleDateString() : '31/12'}
-                          {vencido && <span style={{ marginLeft: 6, fontSize: 11, color: "#b91c1c", fontWeight: 700 }}>VENCIDO</span>}
+                          {vencido && <span style={{ marginLeft: 6, fontSize: 11, color: "var(--danger)", fontWeight: 700 }}>VENCIDO</span>}
                         </td>
                         {/* Mostramos el contador acumulado */}
                         <td style={{ textAlign: 'center' }}>
@@ -798,11 +798,11 @@ export default function Gabinete() {
         <div style={{ display: "grid", gap: 16 }}>
           {/* KPIs */}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 12 }}>
-            <KpiCard label="Subvencionados activos" value={analytics.totalActivos} color="#3b82f6" />
-            <KpiCard label="Retiros históricos" value={analytics.totalRetiros} color="#10b981" />
-            <KpiCard label="Promedio por socio" value={analytics.promedioPorSocio.toFixed(1)} color="#8b5cf6" />
-            <KpiCard label="Por vencer (30 días)" value={analytics.porVencer.length} color="#f59e0b" />
-            <KpiCard label="Vencidos" value={analytics.vencidos.length} color="#ef4444" />
+            <KpiCard label="Subvencionados activos" value={analytics.totalActivos} color="var(--info)" />
+            <KpiCard label="Retiros históricos" value={analytics.totalRetiros} color="var(--ok)" />
+            <KpiCard label="Promedio por socio" value={analytics.promedioPorSocio.toFixed(1)} color="var(--violet)" />
+            <KpiCard label="Por vencer (30 días)" value={analytics.porVencer.length} color="var(--warn)" />
+            <KpiCard label="Vencidos" value={analytics.vencidos.length} color="var(--danger)" />
           </div>
 
           {/* Tendencia diaria */}
@@ -828,10 +828,10 @@ export default function Gabinete() {
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={trendData}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="date" />
-                    <YAxis allowDecimals={false} />
-                    <Tooltip />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                    <XAxis dataKey="date" tick={{ fill: "var(--muted)" }} />
+                    <YAxis allowDecimals={false} tick={{ fill: "var(--muted)" }} />
+                    <Tooltip contentStyle={{ background: "var(--panel)", borderColor: "var(--border)", color: "var(--text)" }} itemStyle={{ color: "var(--text)" }} />
                     <Bar dataKey="subvencionados" fill="#3b82f6" name="Subvencionados" />
                   </BarChart>
                 </ResponsiveContainer>

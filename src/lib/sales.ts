@@ -20,6 +20,8 @@ import utc from "dayjs/plugin/utc";
 import timezone from "dayjs/plugin/timezone";
 import { mesaOk } from "./parsers";
 import type { Destination, ItemType } from "./parsers";
+import { normalizeResidencyStatus } from "./members";
+import { viandaDifferentialAmount } from "./viandaPricing";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -223,6 +225,7 @@ export async function createSaleTx(params: {
   if (!isSubsidized && finalPaymentMethod !== "SUBVENCIONADO" && hasActiveBundle) {
     finalPaymentMethod = "LOTE_PREPAGO";
   }
+  const pricingResidency = memberSnap.exists() ? normalizeResidencyStatus(memberData?.residencyStatus) : null;
 
   // 6) Validación de límites diarios (Seguro offline)
   const aggSnap = await getOfflineSafe(aggRef);
@@ -272,6 +275,8 @@ export async function createSaleTx(params: {
     allowDouble: !!params.allowDouble,
     isSubsidized, 
     paymentMethod: finalPaymentMethod, // <-- Guarda LOTE_PREPAGO, MP, o EFECTIVO
+    pricingResidency,
+    outsideViandaAmount: viandaDifferentialAmount(key, params.dest.mode, finalPaymentMethod, pricingResidency),
     voided: false,
     voidReason: null,
     voidedBy: null,
@@ -422,6 +427,10 @@ export async function updateSaleTx(params: {
       ? "SUBVENCIONADO"
       : (sale.paymentMethod || "EFECTIVO");
     const newPayment = params.newPaymentMethod;
+    const pricingResidency = sale.pricingResidency === undefined && memberSnap.exists()
+      ? normalizeResidencyStatus(memberSnap.data()?.residencyStatus)
+      : sale.pricingResidency ?? null;
+    const newDifferentialAmount = viandaDifferentialAmount(key, params.newDest.mode, newPayment, pricingResidency);
 
     // Validar la capacidad cuando la edición mueve la venta a otra mesa.
     if (params.newDest.mode === "COMEDOR") {
@@ -529,6 +538,8 @@ export async function updateSaleTx(params: {
       destination: params.newDest,
       paymentMethod: newPayment,
       isSubsidized: newPayment === "SUBVENCIONADO",
+      pricingResidency,
+      outsideViandaAmount: newDifferentialAmount === null ? null : sale.outsideViandaAmount ?? newDifferentialAmount,
       updatedAt: serverTimestamp(),
     }, { merge: true });
   });

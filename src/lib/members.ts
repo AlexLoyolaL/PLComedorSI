@@ -40,6 +40,10 @@ export function emptyMemberProfile(dni = ""): MemberProfile {
   };
 }
 
+export function normalizeResidencyStatus(value: unknown): ResidencyStatus {
+  return value === "SAN_ISIDRO" || value === "FUERA_SAN_ISIDRO" ? value : "SIN_VERIFICAR";
+}
+
 export function memberProfileFromData(dni: string, data?: any): MemberProfile {
   const firstName = String(data?.firstName ?? data?.name ?? "");
   const lastName = String(data?.lastName ?? "");
@@ -49,10 +53,7 @@ export function memberProfileFromData(dni: string, data?: any): MemberProfile {
     number: String(data?.address?.number ?? ""),
     locality: String(data?.address?.locality ?? ""),
   };
-  const residencyStatus: ResidencyStatus =
-    data?.residencyStatus === "SAN_ISIDRO" || data?.residencyStatus === "FUERA_SAN_ISIDRO"
-      ? data.residencyStatus
-      : "SIN_VERIFICAR";
+  const residencyStatus = normalizeResidencyStatus(data?.residencyStatus);
   const complete = Boolean(
     firstName.trim()
     && lastName.trim()
