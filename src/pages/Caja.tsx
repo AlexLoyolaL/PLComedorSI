@@ -18,9 +18,9 @@ import { doc, onSnapshot, collection, query, orderBy, where, getDoc } from "fire
 import { db } from "../firebase";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { resolveMemberDni } from "../lib/memberId";
-import { isMemberAlertActive, memberProfileFromData, residencyLabel } from "../lib/members";
-import type { MemberAlert, MemberProfile } from "../lib/members";
-import { viandaDifferentialAmount } from "../lib/viandaPricing";
+import { isMemberAlertActive, memberProfileFromData, normalizeResidencyStatus, residencyLabel } from "../lib/members";
+import type { MemberAlert, MemberProfile, ResidencyStatus } from "../lib/members";
+import { mealDifferentialAmount, recordedMealDifferentialAmount } from "../lib/mealPricing";
 
 type Row = {
   id: string;
@@ -34,7 +34,13 @@ type Row = {
   manual?: boolean;
   isSubsidized?: boolean;
   paymentMethod?: PaymentMethod;
+  pricingResidency?: ResidencyStatus | null;
+  differentialMealAmount?: number | null;
+  outsideViandaAmount?: number | null;
 };
+
+type SaleResidencyFilter = "" | ResidencyStatus | "SIN_DATOS";
+type MemberSaleDetails = { name: string; lastName: string; residencyStatus: ResidencyStatus | null };
 
 type OrderData = {
   itemType: "MENU" | "VEGGIE" | "CELIACO";
@@ -77,6 +83,11 @@ function hasEnter(s: string) {
   return /\r|\n/.test(s);
 }
 
+function SanIsidroIcon() {
+  const label = residencyLabel("SAN_ISIDRO");
+  return <span className="caja-residency-icon" role="img" aria-label={label} title={label}>✓</span>;
+}
+
 export default function Caja() {
   const { user } = useAuth();
 
@@ -112,7 +123,7 @@ export default function Caja() {
 
   const ready = useMemo(() => !!memberId && !!order, [memberId, order]);
   const expectedDifferentialAmount = order && memberProfile?.dni === memberId
-    ? viandaDifferentialAmount(todayKey(), order.dest.mode, "EFECTIVO", memberProfile.residencyStatus)
+    ? mealDifferentialAmount(todayKey(), order.dest.mode, "EFECTIVO", memberProfile.residencyStatus)
     : null;
 
   const [rows, setRows] = useState<Row[]>([]);
@@ -125,6 +136,7 @@ export default function Caja() {
 
   const [searchSocio, setSearchSocio] = useState("");
   const [filterTable, setFilterTable] = useState("");
+  const [filterResidency, setFilterResidency] = useState<SaleResidencyFilter>("");
   const [filterSubsidized, setFilterSubsidized] = useState(false);
   const [filterLote, setFilterLote] = useState(false);
 
@@ -145,9 +157,9 @@ export default function Caja() {
   const [repairingBundleId, setRepairingBundleId] = useState<string | null>(null);
   const [bundleSales, setBundleSales] = useState<any[]>([]);
 
-  // Nombres de los socios visibles en Caja. Se consultan únicamente los DNI
+  // Datos de los socios visibles en Caja. Se consultan únicamente los DNI
   // que aparecen en ventas o lotes, evitando leer el padrón completo.
-  const [memberNames, setMemberNames] = useState<Record<string, { name: string; lastName: string }>>({});
+  const [memberNames, setMemberNames] = useState<Record<string, MemberSaleDetails>>({});
   const requestedNameDnisRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -225,6 +237,7 @@ export default function Caja() {
         const memberData = memberSnapshot.data();
         let name = String(memberData?.firstName ?? memberData?.name ?? "").trim();
         let lastName = String(memberData?.lastName ?? "").trim();
+        const residencyStatus = memberSnapshot.exists() ? normalizeResidencyStatus(memberData?.residencyStatus) : null;
 
         if (!name && !lastName) {
           const subsidizedSnapshot = await getDoc(doc(db, "subsidized_members", dni));
@@ -233,18 +246,18 @@ export default function Caja() {
           lastName = String(subsidizedData?.lastName ?? "").trim();
         }
 
-        return name || lastName ? { dni, name, lastName } : null;
+        return name || lastName || residencyStatus ? { dni, name, lastName, residencyStatus } : null;
       } catch (error) {
         requestedNameDnisRef.current.delete(dni);
         console.warn(`No se pudo consultar el nombre del socio ${dni}:`, error);
         return null;
       }
     })).then((results) => {
-      const found = results.filter((result): result is { dni: string; name: string; lastName: string } => Boolean(result));
+      const found = results.filter((result): result is MemberSaleDetails & { dni: string } => result !== null);
       if (!found.length) return;
       setMemberNames((current) => {
         const next = { ...current };
-        found.forEach(({ dni, name, lastName }) => { next[dni] = { name, lastName }; });
+        found.forEach(({ dni, ...details }) => { next[dni] = details; });
         return next;
       });
     });
@@ -409,8 +422,12 @@ export default function Caja() {
         || memberName?.name.toLowerCase().includes(q)
         || memberName?.lastName.toLowerCase().includes(q);
     });
-    return base;
-  }, [rows, searchSocio, filterSubsidized, filterLote, filterTable, memberNames]);
+    return base.map((row) => ({
+      row,
+      residency: row.pricingResidency ?? memberNames[row.member?.id]?.residencyStatus ?? "SIN_DATOS",
+      differentialAmount: recordedMealDifferentialAmount(row),
+    })).filter(({ residency }) => !filterResidency || residency === filterResidency);
+  }, [rows, searchSocio, filterSubsidized, filterLote, filterTable, filterResidency, memberNames]);
 
   const viandaCounts = useMemo(() => rows.reduce((acc, r) => {
     if (!r.voided && !r.manual && (r.itemType === "MENU" || r.itemType === "VEGGIE" || r.itemType === "CELIACO")) {
@@ -740,6 +757,7 @@ export default function Caja() {
                   {memberId && selectedMemberName && (
                     <span style={{ fontWeight: 700 }}>{selectedMemberName}</span>
                   )}
+                  {memberProfile?.residencyStatus === "SAN_ISIDRO" && <SanIsidroIcon />}
                   {memberId && (
                     <span className="badge" style={{ borderColor: memberProfile?.profileStatus === "COMPLETO" ? "#22c55e" : "#f59e0b" }}>
                       {memberProfile?.profileStatus === "COMPLETO" ? residencyLabel(memberProfile.residencyStatus) : "Ficha incompleta"}
@@ -778,8 +796,8 @@ export default function Caja() {
               <Card title="3) Escanear Pago (QR)">
                 <div style={{ display: "grid", gap: 8 }}>
                   {expectedDifferentialAmount !== null && (
-                    <div className="caja-vianda-tarifa">
-                      <span>Vianda · tarifa diferencial</span>
+                    <div className="caja-tarifa-diferencial">
+                      <span>{order?.dest.mode === "COMEDOR" ? "Comedor" : "Vianda"} · tarifa diferencial</span>
                       <strong>${expectedDifferentialAmount.toLocaleString("es-AR")}</strong>
                     </div>
                   )}
@@ -809,6 +827,14 @@ export default function Caja() {
               <div style={{ marginBottom: 12, display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "center" }}>
                 <input type="text" placeholder="Buscar socio..." value={searchSocio} onChange={(e) => setSearchSocio(e.target.value)} style={{ flex: "1 1 150px", padding: 6, fontSize: 14, boxSizing: "border-box" }} />
                 <select value={filterTable} onChange={(e) => setFilterTable(e.target.value)} style={{ padding: 6, fontSize: 14, borderRadius: 4 }}><option value="">Todas las mesas</option>{Array.from({ length: 34 }, (_, i) => { const val = `MESA ${String(i + 1).padStart(2, "0")}`; return <option key={val} value={val}>{val}</option>; })}</select>
+                <select aria-label="Filtrar por residencia" className="input caja-residency-filter"
+                  value={filterResidency} onChange={(event) => setFilterResidency(event.target.value as SaleResidencyFilter)}>
+                  <option value="">Todas las residencias</option>
+                  <option value="SAN_ISIDRO">Dentro de San Isidro</option>
+                  <option value="FUERA_SAN_ISIDRO">Fuera de San Isidro</option>
+                  <option value="SIN_VERIFICAR">Residencia sin verificar</option>
+                  <option value="SIN_DATOS">Sin datos de residencia</option>
+                </select>
                 <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer", fontWeight: 600 }}><input type="checkbox" checked={filterSubsidized} onChange={(e) => setFilterSubsidized(e.target.checked)} /> Solo Subvencionados 🎁</label>
                 <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer", fontWeight: 600 }}><input type="checkbox" checked={filterLote} onChange={(e) => setFilterLote(e.target.checked)} /> Solo Lotes 🎟️</label>
               </div>
@@ -817,10 +843,11 @@ export default function Caja() {
                 <table className="table">
                   <thead><tr><th>Hora</th><th>Socio</th><th>Tipo</th><th>Pago</th><th>Destino</th><th>Mesa</th><th>Vendedor</th><th></th></tr></thead>
                   <tbody>
-                    {filteredRows.map((r) => (
+                    {filteredRows.map(({ row: r, residency, differentialAmount }) => (
                       <tr key={r.id} style={{ opacity: r.voided ? 0.5 : 1 }}>
                         <td>{r.ts?.toDate ? r.ts.toDate().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : ""}</td>
                         <td>
+                          {residency === "SAN_ISIDRO" && <SanIsidroIcon />}
                           {memberNames[r.member?.id]?.name || memberNames[r.member?.id]?.lastName ? (
                             <>
                               {memberNames[r.member.id].lastName}, {memberNames[r.member.id].name}
@@ -832,13 +859,19 @@ export default function Caja() {
                           {r.isSubsidized && (<span title="Subvencionado" style={{ marginLeft: 6, fontSize: 12 }}>🎁</span>)}{r.paymentMethod === "LOTE_PREPAGO" && (<span title="Abono Lote" style={{ marginLeft: 6, fontSize: 12 }}>🎟️</span>)}
                         </td>
                         <td>{r.itemType}</td>
-                        <td>{PAYMENT_LABELS[r.isSubsidized ? "SUBVENCIONADO" : (r.paymentMethod ?? "EFECTIVO")]}</td>
+                        <td>
+                          {PAYMENT_LABELS[r.isSubsidized ? "SUBVENCIONADO" : (r.paymentMethod ?? "EFECTIVO")]}
+                          {differentialAmount !== null && (
+                            <div className="caja-sale-price">${differentialAmount.toLocaleString("es-AR")}</div>
+                          )}
+                        </td>
                         <td>{r.destination?.mode}</td>
                         <td>{r.destination?.table ?? "-"}</td>
                         <td>{r.seller?.email?.split('@')[0]}</td>
                         <td style={{ textAlign: "right" }}>{!r.voided ? (<><button className="button ghost" onClick={() => editar(r)} style={{ marginRight: 8 }} disabled={isLoading}>Editar</button><button className="button outline" onClick={() => anular(r.id)} disabled={isLoading}>Anular</button></>) : (<span className="badge">Anulada</span>)}</td>
                       </tr>
                     ))}
+                    {!filteredRows.length && <tr><td colSpan={8}>No hay ventas para los filtros seleccionados.</td></tr>}
                   </tbody>
                 </table>
               </div>

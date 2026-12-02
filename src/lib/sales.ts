@@ -21,7 +21,7 @@ import timezone from "dayjs/plugin/timezone";
 import { mesaOk } from "./parsers";
 import type { Destination, ItemType } from "./parsers";
 import { normalizeResidencyStatus } from "./members";
-import { viandaDifferentialAmount } from "./viandaPricing";
+import { isPaidMealMethod, mealDifferentialAmount, recordedMealDifferentialAmount } from "./mealPricing";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -29,6 +29,8 @@ dayjs.extend(timezone);
 const TZ = "America/Argentina/Buenos_Aires";
 
 export type PaymentMethod = "EFECTIVO" | "MP" | "SUBVENCIONADO" | "LOTE_PREPAGO";
+
+export type SalesOutsideSanIsidro = Record<"COMEDOR" | "VIANDA", Record<"EFECTIVO" | "MP", number>>;
 
 // Capacidad por mesa
 export function tableCapacityFromKey(key: string): number {
@@ -226,6 +228,7 @@ export async function createSaleTx(params: {
     finalPaymentMethod = "LOTE_PREPAGO";
   }
   const pricingResidency = memberSnap.exists() ? normalizeResidencyStatus(memberData?.residencyStatus) : null;
+  const differentialMealAmount = mealDifferentialAmount(key, params.dest.mode, finalPaymentMethod, pricingResidency);
 
   // 6) Validación de límites diarios (Seguro offline)
   const aggSnap = await getOfflineSafe(aggRef);
@@ -276,7 +279,8 @@ export async function createSaleTx(params: {
     isSubsidized, 
     paymentMethod: finalPaymentMethod, // <-- Guarda LOTE_PREPAGO, MP, o EFECTIVO
     pricingResidency,
-    outsideViandaAmount: viandaDifferentialAmount(key, params.dest.mode, finalPaymentMethod, pricingResidency),
+    differentialMealAmount,
+    outsideViandaAmount: params.dest.mode === "VIANDA" ? differentialMealAmount : null,
     voided: false,
     voidReason: null,
     voidedBy: null,
@@ -430,7 +434,12 @@ export async function updateSaleTx(params: {
     const pricingResidency = sale.pricingResidency === undefined && memberSnap.exists()
       ? normalizeResidencyStatus(memberSnap.data()?.residencyStatus)
       : sale.pricingResidency ?? null;
-    const newDifferentialAmount = viandaDifferentialAmount(key, params.newDest.mode, newPayment, pricingResidency);
+    let differentialMealAmount: number | null = null;
+    if (isPaidMealMethod(newPayment)) {
+      differentialMealAmount = isPaidMealMethod(oldPayment)
+        ? recordedMealDifferentialAmount(sale)
+        : mealDifferentialAmount(key, params.newDest.mode, newPayment, pricingResidency);
+    }
 
     // Validar la capacidad cuando la edición mueve la venta a otra mesa.
     if (params.newDest.mode === "COMEDOR") {
@@ -539,7 +548,8 @@ export async function updateSaleTx(params: {
       paymentMethod: newPayment,
       isSubsidized: newPayment === "SUBVENCIONADO",
       pricingResidency,
-      outsideViandaAmount: newDifferentialAmount === null ? null : sale.outsideViandaAmount ?? newDifferentialAmount,
+      differentialMealAmount,
+      outsideViandaAmount: params.newDest.mode === "VIANDA" ? differentialMealAmount : null,
       updatedAt: serverTimestamp(),
     }, { merge: true });
   });

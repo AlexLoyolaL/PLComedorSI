@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { formatMemberAddress } from "../lib/members";
-import type { ResidencyStatus } from "../lib/members";
-import { findMemberAddress, validGeoPoint } from "../lib/memberGeoref";
+import type { MemberAddress, ResidencyStatus } from "../lib/members";
+import { completeAddressFromPoint, findAddressAtPoint, findMemberAddress, parseMemberAddress, validGeoPoint } from "../lib/memberGeoref";
 import type { AddressDraft, GeoPoint, GeoRefAddress } from "../lib/memberGeoref";
 import { loadMemberLocation } from "../lib/memberMap";
 
@@ -17,12 +17,16 @@ export function MemberAddressField({ draft, onChange, residency, disabled, saved
   const [matches, setMatches] = useState<GeoRefAddress[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [suggestion, setSuggestion] = useState<MemberAddress | null>(null);
   const [manual, setManual] = useState(false);
-  const [savedPoint, setSavedPoint] = useState<GeoPoint | null>(null);
+  const [savedPoint, setSavedPoint] = useState<Awaited<ReturnType<typeof loadMemberLocation>>>(null);
   const [manualError, setManualError] = useState("");
   const activeRequest = useRef<AbortController | null>(null);
 
-  useEffect(() => () => activeRequest.current?.abort(), []);
+  useEffect(() => () => {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+  }, []);
   useEffect(() => {
     if (!manual || !savedDni) return;
     let active = true;
@@ -33,11 +37,12 @@ export function MemberAddressField({ draft, onChange, residency, disabled, saved
   }, [manual, savedDni]);
 
   async function verify() {
-    if (busy || disabled || !draft.text.trim()) return;
+    if (busy || disabled || draft.resolving || !draft.text.trim()) return;
     const request = new AbortController();
     activeRequest.current?.abort();
     activeRequest.current = request;
     setMatches([]);
+    setSuggestion(null);
     setMessage("");
     setBusy(true);
     try {
@@ -60,17 +65,58 @@ export function MemberAddressField({ draft, onChange, residency, disabled, saved
   }
 
   const location = draft.location;
-  const canPick = manual && !disabled && Boolean(draft.text.trim());
+  const canPick = manual && !disabled;
 
-  function pickPoint(point: GeoPoint) {
+  function applyPointAddress(address: MemberAddress, point: GeoPoint) {
+    const text = address.locality ? formatMemberAddress(address) : [address.street, address.number].filter(Boolean).join(" ");
+    onChange({ text, location: { source: "MANUAL", point, address } });
+    setSuggestion(null);
+    setMessage(address.locality && address.number
+      ? "Revisá el domicilio sugerido por GeoRef antes de guardar."
+      : "Revisá la calle y completá los datos que falten en el domicilio.");
+  }
+
+  async function pickPoint(point: GeoPoint) {
     if (!validGeoPoint(point.lat, point.lon)) {
       setManualError("Marcá un punto dentro de Argentina.");
       return;
     }
+    const request = new AbortController();
+    activeRequest.current?.abort();
+    activeRequest.current = request;
+    setBusy(false);
     setManualError("");
     setMatches([]);
     setMessage("");
-    onChange({ ...draft, location: { source: "MANUAL", point } });
+    setSuggestion(null);
+    const current = draft.location?.address ?? parseMemberAddress(draft.text);
+    const nextDraft: AddressDraft = { text: draft.text, location: { source: "MANUAL", point, address: current } };
+    onChange({ ...nextDraft, resolving: true });
+    const timeout = window.setTimeout(() => request.abort(), 9000);
+    try {
+      const address = await findAddressAtPoint(point, request.signal);
+      if (activeRequest.current !== request) return;
+      if (!address) {
+        onChange(nextDraft);
+        setMessage("GeoRef no encontró una dirección para este punto. Podés completar el domicilio a mano.");
+        return;
+      }
+      const completed = completeAddressFromPoint(current, address);
+      if (completed) {
+        applyPointAddress(completed, point);
+      } else {
+        onChange(nextDraft);
+        setSuggestion(address);
+        setMessage("La dirección sugerida para el punto difiere de la que ingresaste. Revisá cuál corresponde antes de guardar.");
+      }
+    } catch {
+      if (activeRequest.current !== request) return;
+      onChange(nextDraft);
+      setMessage("No se pudo completar el domicilio con GeoRef. Podés ingresar los datos a mano.");
+    } finally {
+      window.clearTimeout(timeout);
+      if (activeRequest.current === request) activeRequest.current = null;
+    }
   }
 
   return (
@@ -84,9 +130,11 @@ export function MemberAddressField({ draft, onChange, residency, disabled, saved
             activeRequest.current = null;
             setBusy(false);
             setMatches([]);
+            setSuggestion(null);
             setMessage("");
             setManualError("");
-            onChange({ text: event.target.value, location: null });
+            const point = manual && draft.location?.source === "MANUAL" ? draft.location.point : null;
+            onChange({ text: event.target.value, location: point ? { source: "MANUAL", point } : null });
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -97,18 +145,26 @@ export function MemberAddressField({ draft, onChange, residency, disabled, saved
       </label>
       <p className="socios-import-copy">Ingresá calle y altura. Separá la localidad, el partido y la provincia con comas.</p>
       <div className="socios-address-actions">
-        <button type="button" className="button outline" disabled={busy || disabled || !draft.text.trim()} onClick={verify}>
+        <button type="button" className="button outline" disabled={busy || disabled || draft.resolving || !draft.text.trim()} onClick={verify}>
           {busy ? "Buscando en GeoRef…" : "Verificar con GeoRef"}
         </button>
         <button type="button" className="button outline" aria-expanded={manual}
-          disabled={disabled || (!manual && !draft.text.trim())} onClick={() => {
+          disabled={disabled} onClick={() => {
             setManualError("");
             setManual(!manual);
           }}>
           {manual ? "Terminar de marcar" : "Ubicar manualmente en el mapa"}
         </button>
       </div>
+      {draft.resolving && <div className="socios-message info" role="status">Buscando el domicilio del punto en GeoRef…</div>}
       {message && <div className="socios-message info" role="status">{message}</div>}
+      {suggestion && location?.source === "MANUAL" && (
+        <div className="socios-address-matches">
+          <strong>{formatMemberAddress(suggestion)}</strong>
+          <button type="button" className="button outline" disabled={disabled}
+            onClick={() => applyPointAddress(suggestion, location.point)}>Usar domicilio sugerido</button>
+        </div>
+      )}
       {matches.length > 0 && (
         <div className="socios-address-matches">
           <strong>Elegí la dirección que corresponde</strong>
@@ -128,8 +184,12 @@ export function MemberAddressField({ draft, onChange, residency, disabled, saved
       {(manual || location) && (
         <div className="socios-address-preview">
           {manual && <p className="socios-import-copy">Mové el mapa y hacé clic en el domicilio. Podés marcar otro punto antes de guardar.</p>}
-          {location && <p className="socios-import-copy" role="status">{location.source === "MANUAL"
-            ? "Ubicación manual seleccionada. Guardá la ficha para incorporarla al visor."
+          {manual && !location && savedPoint?.source === "MANUAL" && (
+            <div><button type="button" className="button outline" disabled={disabled}
+              onClick={() => void pickPoint(savedPoint)}>Completar desde el punto guardado</button></div>
+          )}
+          {location && !draft.resolving && <p className="socios-import-copy" role="status">{location.source === "MANUAL"
+            ? "Ubicación manual marcada. Revisá que el punto coincida con el domicilio antes de guardar."
             : "Ubicación estimada por GeoRef. Revisá el punto antes de guardar."}</p>}
           {manualError && <div className="socios-message error" role="alert">{manualError}</div>}
           <Suspense fallback={<p className="socios-import-copy">Cargando mapa…</p>}>

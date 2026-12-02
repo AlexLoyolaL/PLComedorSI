@@ -5,6 +5,7 @@ import { CENTER_IDS, CENTER_LABELS } from "../lib/centers";
 import type { CenterId } from "../lib/centers";
 import { administrativeTodayKey } from "../lib/administrativePayments";
 import { loadCenterActivity, loadMappedMembers } from "../lib/memberMap";
+import { MEMBER_DENSITY_RADIUS_METERS } from "../lib/memberHeatmap";
 import type { MappedMember } from "../lib/memberMap";
 import { Card } from "../ui/Card";
 import MemberLocationsMap from "../ui/MemberLocationsMap";
@@ -90,6 +91,12 @@ export default function MapaSocios({ onOpenProfile }: { onOpenProfile: (dni: str
             <strong>{formatNumber.format(visible.length)} socios en el mapa</strong>
           </div>
           <MemberLocationsMap members={visible} view={view} onOpenProfile={onOpenProfile} />
+          {view === "heat" && (
+            <p className="mapa-socios-help">
+              Los colores comparan cuántos socios viven a unos {MEMBER_DENSITY_RADIUS_METERS} m de cada punto.
+              La escala se ajusta al área visible cuando movés el mapa o hacés zoom.
+            </p>
+          )}
           <p className="mapa-socios-help">Anexo 19 y Centro 35 aparecen en el resumen de actividad. Sus ubicaciones están pendientes.</p>
         </Card>
         <aside className="mapa-socios-sidebar">

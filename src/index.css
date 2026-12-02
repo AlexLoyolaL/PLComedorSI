@@ -150,16 +150,23 @@ input[type="checkbox"],input[type="radio"]{ accent-color:var(--brand); }
 .caja-section-tabs{ margin-bottom:16px; }
 .caja-layout{ display:grid; grid-template-columns:minmax(390px,1fr) minmax(0,2fr); gap:16px; }
 .caja-sales{ position:sticky; top:64px; align-self:start; display:grid; gap:8px; min-width:0; }
-.caja-vianda-tarifa{
+.caja-tarifa-diferencial{
   display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
   gap:4px 16px; padding:8px 12px;
   border:1px solid var(--warn-border); border-radius:12px;
   background:var(--warn-bg); color:var(--warn); font-weight:700;
 }
-.caja-vianda-tarifa strong{
+.caja-tarifa-diferencial strong{
   font-size:2rem; line-height:1.15;
   font-variant-numeric:tabular-nums; white-space:nowrap;
 }
+.caja-residency-filter{ width:auto; max-width:100%; padding:6px 8px; }
+.caja-residency-icon{
+  display:inline-grid; place-items:center; vertical-align:middle;
+  width:18px; height:18px; margin-right:4px; border-radius:50%;
+  color:var(--ok); background:var(--ok-bg); font-weight:800; font-size:12px;
+}
+.caja-sale-price{ color:var(--warn); font-weight:700; font-size:12px; }
 
 /* Tabla simple */
 .table{ width:100%; border-collapse: collapse; }

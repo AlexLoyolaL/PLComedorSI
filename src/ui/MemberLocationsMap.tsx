@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import L from "leaflet";
-import simpleheat from "simpleheat";
 import { PUERTO_LIBRE_POINT } from "../lib/memberGeoref";
+import { countNearbyMembers, MEMBER_DENSITY_RADIUS_METERS, memberDensityColors } from "../lib/memberHeatmap";
 import { groupMappedMembers, loadMappedMemberProfile } from "../lib/memberMap";
 import type { MappedMember } from "../lib/memberMap";
 import { formatMemberAddress, residencyLabel } from "../lib/members";
@@ -15,33 +15,54 @@ type SelectedLocation = { container: HTMLElement; popup: L.Popup; members: Mappe
 
 function addHeatmap(map: L.Map, groups: LocationGroup[]) {
   const canvas = L.DomUtil.create("canvas", "leaflet-layer leaflet-zoom-hide mapa-heat-layer", map.getPanes().overlayPane);
-  const max = 12;
-  const heat = simpleheat(canvas).radius(26, 20).max(max).gradient({
-    0: "#2563eb", 0.35: "#2589d9", 0.6: "#f5cd28", 0.8: "#f97316", 1: "#dc2626",
-  });
+  const context = canvas.getContext("2d");
+  if (!context) {
+    canvas.remove();
+    return;
+  }
+  const ctx = context;
 
   function draw() {
     const size = map.getSize();
     if (!size.x || !size.y) return;
-    if (size.x !== canvas.width || size.y !== canvas.height) {
-      canvas.width = size.x;
-      canvas.height = size.y;
-      heat.resize();
-    }
-    L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
-    const bounds = L.bounds([-46, -46], size.add([46, 46]));
-    const points: [number, number, number][] = [];
+    const center = size.divideBy(2);
+    const metersPerPixel = map.distance(map.containerPointToLatLng(center), map.containerPointToLatLng(center.add([1, 0])));
+    const radiusPixels = MEMBER_DENSITY_RADIUS_METERS / metersPerPixel;
+    const step = Math.max(1, Math.min(5, Math.floor(radiusPixels)));
+    const radius = Math.max(0.75, radiusPixels / step);
+    const width = Math.ceil(size.x / step);
+    const height = Math.ceil(size.y / step);
+    const offset = radius * step;
+    const bounds = L.bounds([-offset, -offset], size.add([offset + step, offset + step]));
+    const points = [];
     for (const { lat, lon, members } of groups) {
       const point = map.latLngToContainerPoint([lat, lon]);
-      if (bounds.contains(point)) points.push([point.x, point.y, Math.min(max, members.length)]);
+      if (bounds.contains(point)) points.push({ x: point.x / step - 0.5, y: point.y / step - 0.5, count: members.length });
     }
-    heat.data(points).draw(0.2);
+    canvas.width = width;
+    canvas.height = height;
+    canvas.style.width = `${width * step}px`;
+    canvas.style.height = `${height * step}px`;
+    L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
+    const counts = countNearbyMembers(points, width, height, radius);
+    const image = ctx.createImageData(width, height);
+    image.data.set(memberDensityColors(counts));
+    ctx.putImageData(image, 0, 0);
   }
 
-  map.on("moveend resize", draw);
+  let frame = 0;
+  function scheduleDraw() {
+    if (frame) return;
+    frame = window.requestAnimationFrame(() => {
+      frame = 0;
+      draw();
+    });
+  }
+  map.on("moveend resize", scheduleDraw);
   draw();
   return () => {
-    map.off("moveend resize", draw);
+    map.off("moveend resize", scheduleDraw);
+    window.cancelAnimationFrame(frame);
     canvas.remove();
   };
 }
@@ -107,7 +128,7 @@ export default function MemberLocationsMap({ members, view, onOpenProfile }: {
 
   useEffect(() => {
     if (!container.current) return;
-    const instance = L.map(container.current, { scrollWheelZoom: false, maxZoom: 19 }).setView(puertoLibre, 13);
+    const instance = L.map(container.current, { scrollWheelZoom: true, maxZoom: 19 }).setView(puertoLibre, 13);
     map.current = instance;
     const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',

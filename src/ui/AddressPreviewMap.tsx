@@ -19,7 +19,7 @@ export default function AddressPreviewMap({ point, anchor, onPick }: {
   useEffect(() => {
     const element = container.current;
     if (!element) return;
-    const instance = L.map(element, { scrollWheelZoom: false, maxZoom: 19 })
+    const instance = L.map(element, { scrollWheelZoom: true, maxZoom: 19 })
       .setView([initialPoint.current.lat, initialPoint.current.lon], initialZoom.current);
     map.current = instance;
     const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {

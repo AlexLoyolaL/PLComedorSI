@@ -1337,6 +1337,7 @@ function RegisterMemberForm({ candidate, onCancel, onRegister }: {
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (saving || addressDraft.resolving) return;
     setSaving(true);
     setMessage("");
     try {
@@ -1393,7 +1394,7 @@ function RegisterMemberForm({ candidate, onCancel, onRegister }: {
           </select>
         </label>
         <div className="socios-form-actions">
-          <button className="button" disabled={saving}>{saving ? "Registrando..." : "Registrar en Socios"}</button>
+          <button className="button" disabled={saving || addressDraft.resolving}>{saving ? "Registrando..." : "Registrar en Socios"}</button>
           <button type="button" className="button outline" onClick={onCancel} disabled={saving}>Cancelar</button>
         </div>
       </form>
@@ -1496,7 +1497,7 @@ function MemberDetail({ row, onClose, onSave, onDelete, canEdit, canDelete, canR
 
   async function submitEdit(event: React.FormEvent) {
     event.preventDefault();
-    if (!draft) return;
+    if (!draft || saving || addressDraft.resolving) return;
     setSaving(true); setMessage("");
     try {
       const address = addressFromDraft(addressDraft, draft.address);
@@ -1530,7 +1531,7 @@ function MemberDetail({ row, onClose, onSave, onDelete, canEdit, canDelete, canR
       <MemberAddressField draft={addressDraft} onChange={setAddressDraft} residency={draft.residencyStatus} disabled={saving}
         savedDni={canReadLocation && row.memberData?.georefStatus === "UBICADO" ? row.dni : undefined} />
       <label><span>Residencia</span><select className="input" value={draft.residencyStatus} onChange={(event) => setDraft({ ...draft, residencyStatus: event.target.value as ResidencyStatus })}><option value="SIN_VERIFICAR">Sin verificar</option><option value="SAN_ISIDRO">San Isidro</option><option value="FUERA_SAN_ISIDRO">Fuera de San Isidro</option></select></label>
-      <div className="socios-form-actions"><button className="button" disabled={saving}>{saving ? "Guardando..." : "Guardar cambios"}</button><button type="button" className="button outline" onClick={() => { setEditing(false); setDraft(row.profile); }} disabled={saving}>Cancelar</button></div>
+      <div className="socios-form-actions"><button className="button" disabled={saving || addressDraft.resolving}>{saving ? "Guardando..." : "Guardar cambios"}</button><button type="button" className="button outline" onClick={() => { setEditing(false); setDraft(row.profile); }} disabled={saving}>Cancelar</button></div>
     </form> : <section>
       <div className="socios-section-heading"><h3>Datos personales</h3>{canEdit && row.existsInMembers && (
         <button className="button outline socios-small-button" onClick={() => {

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { listenTodaySales, todayKey } from "../lib/sales";
-import { DIFFERENTIAL_VIANDA_PRICE } from "../lib/viandaPricing";
-import type { DifferentialViandaSummary } from "../lib/viandaPricing";
+import type { SalesOutsideSanIsidro } from "../lib/sales";
+import { DIFFERENTIAL_MEAL_PRICE, isPaidMealMethod, recordedMealDifferentialAmount } from "../lib/mealPricing";
+import type { DifferentialMealSummary } from "../lib/mealPricing";
 import { doc, setDoc, serverTimestamp, collection, query, where, onSnapshot } from "firebase/firestore";
 import { db, storage } from "../firebase";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
@@ -10,7 +11,7 @@ import { jsPDF } from "jspdf";
 
 type Row = any;
 
-type DifferentialViandaTotals = Record<"EFECTIVO" | "MP", { count: number; amount: number; currentRateCount: number }>;
+type DifferentialMealTotals = Record<"EFECTIVO" | "MP", { count: number; amount: number; currentRateCount: number }>;
 
 export type RendicionState = {
   valorMenu: number;
@@ -36,8 +37,9 @@ type BlockProps = {
   totalCeliacoEfectivo: number;
   totalComensales: number;
   totalMpCaja: number; 
-  differentialViandas: DifferentialViandaTotals;
-  viandasTarifaDiferencial: DifferentialViandaSummary;
+  differentialMeals: DifferentialMealTotals;
+  comidasTarifaDiferencial: DifferentialMealSummary;
+  ventasFueraSanIsidro: SalesOutsideSanIsidro;
   totalLotesConsumidos: number; // Platos consumidos hoy con Abono
   bundleSales: any[];           // Abonos/Lotes vendidos hoy
   responsablesVenta: string[];
@@ -55,8 +57,9 @@ const RendicionBlock: React.FC<BlockProps> = ({
   totalCeliacoEfectivo,
   totalComensales,
   totalMpCaja,
-  differentialViandas,
-  viandasTarifaDiferencial,
+  differentialMeals,
+  comidasTarifaDiferencial,
+  ventasFueraSanIsidro,
   totalLotesConsumidos,
   bundleSales,
   responsablesVenta,
@@ -80,9 +83,11 @@ const RendicionBlock: React.FC<BlockProps> = ({
   const totalLotesMp = bundleSales.reduce((sum, b) => sum + (Number(b.monto) || 0), 0);
 
   // El efectivo de la caja física se compone estrictamente de la venta tradicional del mostrador
-  const totalEfectivo = recMenu + recVeggie + recCeliaco + recAcompMenu + recAcompVeggie + differentialViandas.EFECTIVO.amount;
-  const totalMpDiario = recMp + differentialViandas.MP.amount;
+  const totalEfectivo = recMenu + recVeggie + recCeliaco + recAcompMenu + recAcompVeggie + differentialMeals.EFECTIVO.amount;
+  const totalMpDiario = recMp + differentialMeals.MP.amount;
   const totalMpFinal = totalMpDiario + totalLotesMp;
+  const outsideCash = ventasFueraSanIsidro.COMEDOR.EFECTIVO + ventasFueraSanIsidro.VIANDA.EFECTIVO;
+  const outsideMp = ventasFueraSanIsidro.COMEDOR.MP + ventasFueraSanIsidro.VIANDA.MP;
 
   const formatCurrency = (n: number) => n === 0 ? "" : `$ ${n.toLocaleString("es-AR")}`;
 
@@ -136,11 +141,11 @@ const RendicionBlock: React.FC<BlockProps> = ({
           </tr>
 
           {(["EFECTIVO", "MP"] as const).map((method) => {
-            const { count, amount, currentRateCount } = differentialViandas[method];
+            const { count, amount, currentRateCount } = differentialMeals[method];
             if (!count) return null;
             return <tr key={method}>
-              <td>VIANDAS CON TARIFA DIFERENCIAL · {method === "EFECTIVO" ? "EFECTIVO" : "MERCADO PAGO"}</td>
-              <td>{count === currentRateCount ? formatCurrency(DIFFERENTIAL_VIANDA_PRICE) : "Según venta"}</td>
+              <td>TARIFA DIFERENCIAL · {method === "EFECTIVO" ? "EFECTIVO" : "MERCADO PAGO"}</td>
+              <td>{count === currentRateCount ? formatCurrency(DIFFERENTIAL_MEAL_PRICE) : "Según venta"}</td>
               <td>{count}</td>
               <td className="num">{formatCurrency(amount)}</td>
             </tr>;
@@ -190,9 +195,17 @@ const RendicionBlock: React.FC<BlockProps> = ({
         <div>TOTAL MERCADO PAGO · VENTA DIARIA: {formatCurrency(totalMpDiario)}</div>
         <div>TOTAL MERCADO PAGO · VENTA POR LOTE: {formatCurrency(totalLotesMp)}</div>
         <div>TOTAL MERCADO PAGO GENERAL: {formatCurrency(totalMpFinal)}</div>
+        <div style={{ marginTop: 4 }}>
+          <strong>Ventas fuera de San Isidro · {outsideCash + outsideMp}</strong>
+          {" · "}{outsideCash} en efectivo · {outsideMp} por Mercado Pago
+        </div>
+        <div>
+          Comedor ({ventasFueraSanIsidro.COMEDOR.EFECTIVO} efectivo, {ventasFueraSanIsidro.COMEDOR.MP} MP)
+          {" · "}Vianda ({ventasFueraSanIsidro.VIANDA.EFECTIVO} efectivo, {ventasFueraSanIsidro.VIANDA.MP} MP)
+        </div>
         <div>
           <strong>
-            Viandas a {formatCurrency(viandasTarifaDiferencial.precioUnitario)} · {viandasTarifaDiferencial.cantidad} vendidas · {formatCurrency(viandasTarifaDiferencial.recaudacionPesos) || "$ 0"} recaudados
+            Comidas a {formatCurrency(comidasTarifaDiferencial.precioUnitario)} · {comidasTarifaDiferencial.cantidad} vendidas · {formatCurrency(comidasTarifaDiferencial.recaudacionPesos) || "$ 0"} recaudados
           </strong>
         </div>
       </div>
@@ -266,10 +279,11 @@ const RendicionPage: React.FC = () => {
     let menuCash = 0, veggieCash = 0, celiacoCash = 0;
     let mpTotal = 0;
     let totalComensales = 0;
-    const differentialViandas: DifferentialViandaTotals = {
+    const differentialMeals: DifferentialMealTotals = {
       EFECTIVO: { count: 0, amount: 0, currentRateCount: 0 },
       MP: { count: 0, amount: 0, currentRateCount: 0 },
     };
+    const ventasFueraSanIsidro: SalesOutsideSanIsidro = { COMEDOR: { EFECTIVO: 0, MP: 0 }, VIANDA: { EFECTIVO: 0, MP: 0 } };
 
     rows.forEach((r: any) => {
       const memberId = (r.member?.id ?? "").trim();
@@ -278,16 +292,19 @@ const RendicionPage: React.FC = () => {
       totalComensales++;
       if (r.isSubsidized || r.paymentMethod === "SUBVENCIONADO" || r.paymentMethod === "LOTE_PREPAGO") return;
 
-      if (
-        r.destination?.mode === "VIANDA" &&
-        (r.paymentMethod === "EFECTIVO" || r.paymentMethod === "MP") &&
-        typeof r.outsideViandaAmount === "number" &&
-        Number.isFinite(r.outsideViandaAmount) && r.outsideViandaAmount > 0
-      ) {
-        const totals = differentialViandas[r.paymentMethod as "EFECTIVO" | "MP"];
+      const mode: unknown = r.destination?.mode;
+      const paymentMethod: unknown = r.paymentMethod;
+      const paid = isPaidMealMethod(paymentMethod);
+      if (r.pricingResidency === "FUERA_SAN_ISIDRO" && paid && (mode === "COMEDOR" || mode === "VIANDA")) {
+        ventasFueraSanIsidro[mode][paymentMethod]++;
+      }
+
+      const differentialAmount = recordedMealDifferentialAmount(r);
+      if (paid && differentialAmount !== null) {
+        const totals = differentialMeals[paymentMethod];
         totals.count++;
-        totals.amount += r.outsideViandaAmount;
-        if (r.outsideViandaAmount === DIFFERENTIAL_VIANDA_PRICE) totals.currentRateCount++;
+        totals.amount += differentialAmount;
+        if (differentialAmount === DIFFERENTIAL_MEAL_PRICE) totals.currentRateCount++;
         return;
       }
 
@@ -301,13 +318,13 @@ const RendicionPage: React.FC = () => {
       if (r.itemType === "CELIACO") celiacoCash++;
     });
 
-    const cantidad = differentialViandas.EFECTIVO.currentRateCount + differentialViandas.MP.currentRateCount;
-    const viandasTarifaDiferencial: DifferentialViandaSummary = {
-      precioUnitario: DIFFERENTIAL_VIANDA_PRICE,
+    const cantidad = differentialMeals.EFECTIVO.currentRateCount + differentialMeals.MP.currentRateCount;
+    const comidasTarifaDiferencial: DifferentialMealSummary = {
+      precioUnitario: DIFFERENTIAL_MEAL_PRICE,
       cantidad,
-      recaudacionPesos: cantidad * DIFFERENTIAL_VIANDA_PRICE,
+      recaudacionPesos: cantidad * DIFFERENTIAL_MEAL_PRICE,
     };
-    return { menuCash, veggieCash, celiacoCash, mpTotal, totalComensales, differentialViandas, viandasTarifaDiferencial };
+    return { menuCash, veggieCash, celiacoCash, mpTotal, totalComensales, differentialMeals, comidasTarifaDiferencial, ventasFueraSanIsidro };
   }, [rows]);
 
   const totalLotesConsumidos = useMemo(() => rows.filter(r => !r.voided && r.paymentMethod === "LOTE_PREPAGO").length, [rows]);
@@ -344,17 +361,17 @@ const RendicionPage: React.FC = () => {
       const recCeliaco = sharedState.valorCeliaco * celiacoCalculado;
       const recAcompMenu = sharedState.valorAcompMenu * sharedState.manual.acompMenuComensales;
       const recAcompVeggie = sharedState.valorAcompVeggie * sharedState.manual.acompVeggieComensales;
-      const { differentialViandas } = autoCounts;
-      const totalMpDiario = sharedState.valorMp * autoCounts.mpTotal + differentialViandas.MP.amount;
+      const { differentialMeals } = autoCounts;
+      const totalMpDiario = sharedState.valorMp * autoCounts.mpTotal + differentialMeals.MP.amount;
 
       const totalLotesMp = bundleSales.reduce((sum, b) => sum + (Number(b.monto) || 0), 0);
 
       const totalComensales = autoCounts.totalComensales;
-      const totalEfectivo = recMenu + recVeggie + recCeliaco + recAcompMenu + recAcompVeggie + differentialViandas.EFECTIVO.amount;
+      const totalEfectivo = recMenu + recVeggie + recCeliaco + recAcompMenu + recAcompVeggie + differentialMeals.EFECTIVO.amount;
       const totalMpFinal = totalMpDiario + totalLotesMp;
       
-      const qtyEfectivo = menuCalculado + veggieCalculado + celiacoCalculado + sharedState.manual.acompMenuComensales + sharedState.manual.acompVeggieComensales + differentialViandas.EFECTIVO.count;
-      const qtyMp = autoCounts.mpTotal + differentialViandas.MP.count;
+      const qtyEfectivo = menuCalculado + veggieCalculado + celiacoCalculado + sharedState.manual.acompMenuComensales + sharedState.manual.acompVeggieComensales + differentialMeals.EFECTIVO.count;
+      const qtyMp = autoCounts.mpTotal + differentialMeals.MP.count;
 
       const canvas = await html2canvas(element, { scale: 2 });
       const imgData = canvas.toDataURL("image/png");
@@ -389,7 +406,8 @@ const RendicionPage: React.FC = () => {
           mpPesos: totalMpFinal,
           mpVentaDiariaPesos: totalMpDiario,
           mpVentaLotesPesos: totalLotesMp,
-          viandasTarifaDiferencial: autoCounts.viandasTarifaDiferencial,
+          comidasTarifaDiferencial: autoCounts.comidasTarifaDiferencial,
+          ventasFueraSanIsidro: autoCounts.ventasFueraSanIsidro,
           qtyEfectivo: qtyEfectivo,
           qtyMp,
           qtyExtraSinCargo: sharedState.manual.subvencionados,
@@ -415,8 +433,9 @@ const RendicionPage: React.FC = () => {
     totalCeliacoEfectivo: autoCounts.celiacoCash,
     totalComensales: autoCounts.totalComensales,
     totalMpCaja: autoCounts.mpTotal,
-    differentialViandas: autoCounts.differentialViandas,
-    viandasTarifaDiferencial: autoCounts.viandasTarifaDiferencial,
+    differentialMeals: autoCounts.differentialMeals,
+    comidasTarifaDiferencial: autoCounts.comidasTarifaDiferencial,
+    ventasFueraSanIsidro: autoCounts.ventasFueraSanIsidro,
     totalLotesConsumidos,
     bundleSales,
     responsablesVenta,
