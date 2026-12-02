@@ -5,6 +5,12 @@ import type { PaymentMethod } from "./sales";
 const DIFFERENTIAL_RATE_FROM = "2026-12-01";
 export const DIFFERENTIAL_VIANDA_PRICE = 8500;
 
+export type DifferentialViandaSummary = {
+  precioUnitario: number;
+  cantidad: number;
+  recaudacionPesos: number;
+};
+
 export function viandaDifferentialAmount(
   dateKey: string,
   mode: Destination["mode"],

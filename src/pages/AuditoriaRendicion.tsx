@@ -3,6 +3,7 @@ import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
 import { db } from "../firebase";
 import { Card } from "../ui/Card";
 import RequireRole from "../components/RequireRole";
+import type { DifferentialViandaSummary } from "../lib/viandaPricing";
 
 // Definición de tipos para la fila de auditoría
 type AuditoriaRow = {
@@ -18,6 +19,7 @@ type AuditoriaRow = {
     mpPesos: number;
     mpVentaDiariaPesos?: number;
     mpVentaLotesPesos?: number;
+    viandasTarifaDiferencial?: DifferentialViandaSummary;
     qtyEfectivo: number;
     qtyMp: number;
     qtySubvencionados: number;
@@ -68,6 +70,7 @@ function AuditoriaInner() {
                   <th>Platos</th>
                   <th>Efectivo ($)</th>
                   <th>M. Pago ($)</th>
+                  <th>Viandas tarifa diferencial</th>
                   <th>Subv.</th>
                   <th>Observaciones</th>
                   <th style={{ textAlign: "right" }}>Documento</th>
@@ -93,6 +96,14 @@ function AuditoriaInner() {
                           Diaria: $ {(row.totales.mpVentaDiariaPesos ?? 0).toLocaleString("es-AR")} · Lotes: $ {(row.totales.mpVentaLotesPesos ?? 0).toLocaleString("es-AR")}
                         </div>
                       )}
+                    </td>
+                    <td>
+                      {row.totales.viandasTarifaDiferencial ? (
+                        <>
+                          <div>{row.totales.viandasTarifaDiferencial.cantidad} a $ {row.totales.viandasTarifaDiferencial.precioUnitario.toLocaleString("es-AR")}</div>
+                          <strong>$ {row.totales.viandasTarifaDiferencial.recaudacionPesos.toLocaleString("es-AR")}</strong>
+                        </>
+                      ) : "—"}
                     </td>
                     <td>{row.totales.qtySubvencionados}</td>
                     <td 
@@ -126,7 +137,7 @@ function AuditoriaInner() {
                 
                 {history.length === 0 && (
                   <tr>
-                    <td colSpan={8} style={{ textAlign: "center", padding: 40, color: "var(--muted)" }}>
+                    <td colSpan={9} style={{ textAlign: "center", padding: 40, color: "var(--muted)" }}>
                       No se han encontrado rendiciones cerradas en el sistema.
                     </td>
                   </tr>

@@ -499,6 +499,16 @@ input[type="checkbox"],input[type="radio"]{ accent-color:var(--brand); }
 .socios-edit-form h3{ margin:0; color:var(--muted); font-size:13px; text-transform:uppercase; letter-spacing:.06em; }
 .socios-edit-form label{ display:grid; gap:4px; }
 .socios-edit-form label > span{ color:var(--muted); font-size:11px; font-weight:600; }
+.socios-address-field,.socios-address-matches,.socios-address-preview{ display:grid; gap:8px; min-width:0; }
+.socios-address-field p{ margin:0; }
+.socios-address-actions,.mapa-view-options{ display:flex; flex-wrap:wrap; gap:8px; }
+.socios-address-matches .button{ text-align:left; white-space:normal; }
+.socios-address-matches{ max-height:180px; overflow-y:auto; padding:2px; }
+.socios-address-matches .socios-address-match-selected{ border-color:var(--info); background:var(--info-bg); color:var(--info); }
+.socios-address-map{ height:220px; border:1px solid var(--border); border-radius:10px; z-index:0; }
+.socios-address-map-editable{ height:clamp(270px,42vh,410px); }
+.socios-address-map-editable.leaflet-grab{ cursor:crosshair; }
+.socios-address-map-editable::after{ content:"+"; position:absolute; inset:50% auto auto 50%; transform:translate(-50%,-50%); pointer-events:none; z-index:650; color:#15253c; text-shadow:0 0 3px white; font:700 23px/1 Arial,sans-serif; }
 .socios-edit-grid{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
 .socios-form-actions{ display:flex; gap:8px; flex-wrap:wrap; }
 .socios-form-actions .button{ box-shadow:none; }
@@ -588,12 +598,42 @@ input[type="checkbox"],input[type="radio"]{ accent-color:var(--brand); }
 .cobros-void{ opacity:.58; text-decoration-color:var(--danger); }
 .cobros-void-button{ padding:5px 8px; box-shadow:none; font-size:11px; }
 
+.mapa-socios{ display:grid; gap:16px; }
+.mapa-socios-layout{ display:grid; grid-template-columns:minmax(0,2fr) minmax(300px,1fr); gap:16px; align-items:start; }
+.mapa-socios-sidebar,.mapa-socios-controls{ display:grid; gap:10px; }
+.mapa-socios-controls label{ display:grid; gap:4px; }
+.mapa-socios-controls .mapa-socios-check{ display:flex; align-items:center; gap:6px; }
+.mapa-socios-controls label span,.mapa-socios-help{ color:var(--muted); font-size:12px; }
+.mapa-socios-help{ margin:0; }
+.mapa-socios-canvas{ height:clamp(320px,60vh,690px); border:1px solid var(--border); border-radius:12px; z-index:0; margin-bottom:8px; }
+.mapa-socios-legend{ display:flex; flex-wrap:wrap; align-items:center; gap:6px 18px; margin-bottom:10px; color:var(--muted); }
+.mapa-view-options{ margin-bottom:10px; }
+.mapa-socios-legend span{ display:inline-flex; align-items:center; gap:6px; }
+.mapa-socios-legend i{ width:12px; height:12px; border-radius:50%; }
+.mapa-legend-socios{ background:#3973da; }
+.mapa-legend-sede{ background:#08734e; }
+.mapa-socios-legend .mapa-legend-heat{ width:56px; border-radius:4px; background:linear-gradient(90deg,#2563eb,#2589d9,#f5cd28,#f97316,#dc2626); }
+.mapa-heat-layer{ pointer-events:none; }
+.mapa-socios-canvas .leaflet-popup-content-wrapper,.mapa-socios-canvas .leaflet-popup-tip{ background:var(--surface); color:var(--text); }
+.mapa-member-popup,.mapa-member-popup label,.mapa-member-popup dl{ display:grid; gap:6px; }
+.mapa-member-popup dl,.mapa-member-popup dd{ margin:0; }
+.mapa-member-popup dt{ font-size:11px; color:var(--muted); }
+.mapa-member-popup select{ width:100%; }
+.mapa-member-popup .button{ justify-self:start; font-size:12px; }
+.mapa-sede-pin{ display:grid; place-items:center; border:2px solid white; border-radius:50%; background:#08734e; color:white; box-shadow:0 2px 7px #162c4660; }
+.mapa-activity-result{ margin-top:12px; }
+.mapa-center-summary{ display:grid; gap:8px; margin:0; }
+.mapa-center-summary div{ padding:8px 10px; border:1px solid var(--border); border-radius:9px; background:var(--surface); }
+.mapa-center-summary dt{ font-weight:700; }
+.mapa-center-summary dd{ margin:0; color:var(--muted); font-size:12px; }
+
 @media (max-width: 1100px) {
   .appbar .app-account{ max-width:115px; }
   .socios-summary{ grid-template-columns:repeat(3,minmax(0,1fr)); }
   .socios-layout{ grid-template-columns:1fr; }
   .socios-detail{ position:static; max-height:none; }
   .cobros-layout{ grid-template-columns:1fr; }
+  .mapa-socios-layout{ grid-template-columns:minmax(0,1fr); }
 }
 
 @media (max-width: 800px) {

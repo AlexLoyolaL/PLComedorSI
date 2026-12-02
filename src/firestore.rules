@@ -218,6 +218,34 @@ service cloud.firestore {
       allow delete: if isRoot();
     }
 
+    // Las coordenadas precisas se reservan a administración. La ficha conserva el estado de la revisión.
+    match /member_geocodes/{id} {
+      allow read: if isAdmin();
+      allow create, update: if (
+          isRoot() || (
+            isAdministrativo()
+            && getAfter(/databases/$(database)/documents/members/$(id)).data.georefStatus == 'UBICADO'
+            && getAfter(/databases/$(database)/documents/members/$(id)).data.updatedAt == request.time
+            && getAfter(/databases/$(database)/documents/members/$(id)).data.updatedBy.uid == request.auth.uid
+          )
+        )
+        && id.matches('[0-9]{7,8}')
+        && request.resource.data.keys().hasOnly(['lat', 'lon', 'source', 'updatedAt'])
+        && request.resource.data.source in ['GEOREF', 'MANUAL']
+        && request.resource.data.lat is number
+        && request.resource.data.lat > -56 && request.resource.data.lat < -21
+        && request.resource.data.lon is number
+        && request.resource.data.lon > -74 && request.resource.data.lon < -53;
+      allow delete: if isRoot() || (
+        isAdministrativo()
+        && getAfter(/databases/$(database)/documents/members/$(id)).data.georefStatus == 'PENDIENTE'
+        && getAfter(/databases/$(database)/documents/members/$(id)).data.updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/members/$(id)).data.updatedBy.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/members/$(id)).data.address
+          != get(/databases/$(database)/documents/members/$(id)).data.get('address', {})
+      );
+    }
+
     // --- Historial inmutable de ediciones y eliminaciones de socios ---
     match /member_audit/{id} {
       allow read: if isStaff();

@@ -9,6 +9,7 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   startAfter,
   where,
@@ -17,7 +18,7 @@ import {
 import type { DocumentData, QueryConstraint } from "firebase/firestore";
 import * as XLSX from "xlsx";
 import { db } from "../firebase";
-import { emptyMemberProfile, isMemberAlertActive, memberProfileFromData, residencyLabel } from "../lib/members";
+import { emptyMemberProfile, formatMemberAddress, isMemberAlertActive, memberProfileFromData, residencyLabel, sameMemberAddress } from "../lib/members";
 import type { MemberAlert, MemberProfile, ResidencyStatus } from "../lib/members";
 import { useAuth } from "../state/AuthContext";
 import { Card } from "../ui/Card";
@@ -27,12 +28,25 @@ import {
 } from "../lib/administrativePayments";
 import type { AdministrativePayment } from "../lib/administrativePayments";
 import { CENTER_LABELS } from "../lib/centers";
+import { applyGeoRefReview, mergeImportedProfile, parseMemberWorkbook } from "../lib/memberImport";
+import type { ImportIssue, MemberImportPreview } from "../lib/memberImport";
+import { addressFromDraft } from "../lib/memberGeoref";
+import type { AddressDraft, MemberLocation } from "../lib/memberGeoref";
+import { MemberAddressField } from "../ui/MemberAddressField";
 
 const PAGE_SIZE = 20;
 const FILTER_SCAN_SIZE = 30;
 const FAST_FILTER_SCAN_SIZE = 200;
 const SOURCE_PAGE_SIZE = { members: 7, subsidized: 7, sales: 6 } as const;
 const PURE_DNI_RE = /^\d{7,8}$/;
+function addressLocationFields(location: MemberLocation | null) {
+  return {
+    georefStatus: location ? "UBICADO" : "PENDIENTE",
+    georefSource: location?.source ?? null,
+    georefNote: location?.source === "MANUAL" ? "Ubicación marcada manualmente."
+      : location ? "Ubicación seleccionada con GeoRef." : "Domicilio pendiente de ubicación.",
+  };
+}
 
 type BenefitFilter = "TODOS" | "SUBVENCIONADO" | "LOTE" | "SIN_BENEFICIO";
 type ProfileFilter = "TODAS" | MemberProfile["profileStatus"];
@@ -95,29 +109,6 @@ type SourceCounts = {
 type RegistrationCandidate = {
   profile: MemberProfile;
   subsidizedData: any | null;
-};
-
-type ImportedMember = {
-  dni: string;
-  firstName: string;
-  lastName: string;
-  residencyStatus: ResidencyStatus;
-  sourceRow: number;
-};
-
-type ImportIssue = {
-  row: number;
-  dni: string;
-  name: string;
-  lastName: string;
-  reason: string;
-};
-
-type ImportPreview = {
-  fileName: string;
-  valid: ImportedMember[];
-  issues: ImportIssue[];
-  duplicates: number;
 };
 
 let cachedRows: MemberRow[] | null = null;
@@ -239,8 +230,7 @@ function displayName(row: MemberRow) {
 }
 
 function addressLabel(profile: MemberProfile) {
-  const streetAndNumber = [profile.address.street, profile.address.number].filter(Boolean).join(" ");
-  return [streetAndNumber, profile.address.locality].filter(Boolean).join(", ") || "—";
+  return formatMemberAddress(profile.address) || "—";
 }
 
 function statusPill(label: string, tone: "ok" | "warn" | "danger" | "info" | "muted") {
@@ -251,21 +241,6 @@ function originLabel(origin: MemberOrigin) {
   if (origin === "MEMBERS") return "Ficha maestra";
   if (origin === "SUBSIDIZED") return "Subvencionado";
   return "Venta de hoy";
-}
-
-function normalizeHeader(value: unknown) {
-  return String(value ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim()
-    .toLocaleUpperCase("es-AR");
-}
-
-function normalizeResidency(value: unknown): ResidencyStatus {
-  const normalized = normalizeHeader(value).replace(/[\s-]+/g, "_");
-  if (normalized === "SAN_ISIDRO" || normalized === "SANISIDRO") return "SAN_ISIDRO";
-  if (normalized === "FUERA_SAN_ISIDRO" || normalized === "FUERA_DE_SAN_ISIDRO") return "FUERA_SAN_ISIDRO";
-  return "SIN_VERIFICAR";
 }
 
 function normalizedSearchDni(value: string) {
@@ -385,7 +360,7 @@ function mergeRows(existing: MemberRow[], incoming: MemberRow[]) {
   return Array.from(merged.values());
 }
 
-export default function Socios() {
+export default function Socios({ initialDni }: { initialDni?: string }) {
   const { user, role } = useAuth();
   const canImportExcel = role === "root";
   const canManageMembers = role === "root" || role === "administrador" || role === "administrativo";
@@ -406,7 +381,10 @@ export default function Socios() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [registration, setRegistration] = useState<RegistrationCandidate | null>(null);
-  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [importPreview, setImportPreview] = useState<MemberImportPreview | null>(null);
+  const baseImport = useRef<MemberImportPreview | null>(null);
+  const [readingImport, setReadingImport] = useState(false);
+  const [importResultIssues, setImportResultIssues] = useState<ImportIssue[]>([]);
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(cachedAt);
@@ -650,9 +628,10 @@ export default function Socios() {
   }
 
   useEffect(() => {
-    if (initialLoadStarted.current || cachedRows) return;
+    if (initialLoadStarted.current) return;
     initialLoadStarted.current = true;
-    void loadMembers(true, originFilter, true);
+    if (initialDni) void searchExactDni(initialDni, true);
+    else if (!cachedRows) void loadMembers(true, originFilter, true);
   }, []);
 
   useEffect(() => () => {
@@ -689,7 +668,7 @@ export default function Socios() {
     setNotice(`El DNI ${row.dni} aparece en ${source}, pero todavía no tiene ficha maestra. Completá los datos para registrarlo en Socios.`);
   }
 
-  async function searchExactDni(requestedDni?: string) {
+  async function searchExactDni(requestedDni?: string, forceRefresh = false) {
     const dni = requestedDni ?? normalizedSearchDni(search);
     if (!PURE_DNI_RE.test(dni)) {
       setError("Para buscar fuera de los socios cargados, ingresá un DNI exacto de 7 u 8 números.");
@@ -698,7 +677,7 @@ export default function Socios() {
     if (search !== dni) setSearch(dni);
     setGlobalSearchTerm("");
     const existing = rows.find((row) => row.dni === dni);
-    if (existing) {
+    if (existing && !forceRefresh) {
       openRow(existing);
       return;
     }
@@ -875,16 +854,16 @@ export default function Socios() {
     setRegistration({ profile: emptyMemberProfile(dni), subsidizedData: null });
   }
 
-  async function registerMember(candidate: RegistrationCandidate, draft: MemberProfile) {
+  async function registerMember(candidate: RegistrationCandidate, draft: MemberProfile, location: MemberLocation | null) {
     if (!user) throw new Error("No hay una sesión activa.");
     const dni = draft.dni.trim();
     if (!PURE_DNI_RE.test(dni)) throw new Error("Ingresá un DNI válido de 7 u 8 números, sin puntos.");
     const normalized = memberProfileFromData(dni, draft);
     if (!normalized.firstName.trim() || !normalized.lastName.trim()) throw new Error("Nombre y apellido son obligatorios.");
-    const current = await getDoc(doc(db, "members", dni));
-    if (current.exists()) throw new Error(`El DNI ${dni} ya está registrado en Socios.`);
+    const memberRef = doc(db, "members", dni);
 
     const actor = { uid: user.uid, email: user.email ?? "", name: user.displayName ?? "" };
+    const geoFields = addressLocationFields(location);
     const payload = {
       id: dni,
       dni,
@@ -892,36 +871,39 @@ export default function Socios() {
       name: normalized.firstName.trim().toUpperCase(),
       lastName: normalized.lastName.trim().toUpperCase(),
       birthDate: normalized.birthDate,
-      address: {
-        street: normalized.address.street.trim().toUpperCase(),
-        number: normalized.address.number.trim().toUpperCase(),
-        locality: normalized.address.locality.trim().toUpperCase(),
-      },
+      sex: normalized.sex ?? "",
+      address: normalized.address,
       residencyStatus: normalized.residencyStatus,
       profileStatus: normalized.profileStatus,
+      ...geoFields,
       active: true,
       createdAt: serverTimestamp(),
       createdBy: actor,
       updatedAt: serverTimestamp(),
       updatedBy: actor,
     };
-    const batch = writeBatch(db);
-    batch.set(doc(db, "members", dni), payload);
-    if (candidate.subsidizedData) {
-      batch.set(doc(db, "subsidized_members", dni), { name: payload.firstName, lastName: payload.lastName }, { merge: true });
-    }
-    batch.set(doc(collection(db, "member_audit")), {
-      dni,
-      action: "CREATE",
-      before: null,
-      after: { ...normalized, firstName: payload.firstName, lastName: payload.lastName, address: payload.address },
-      source: candidate.subsidizedData ? "SUBSIDIZED_MEMBERS" : "MANUAL",
-      actor,
-      createdAt: serverTimestamp(),
+    await runTransaction(db, async (transaction) => {
+      const current = await transaction.get(memberRef);
+      if (current.exists()) throw new Error(`El DNI ${dni} ya está registrado en Socios.`);
+      transaction.set(memberRef, payload);
+      if (location) {
+        transaction.set(doc(db, "member_geocodes", dni), { ...location.point, source: location.source, updatedAt: serverTimestamp() });
+      }
+      if (candidate.subsidizedData) {
+        transaction.set(doc(db, "subsidized_members", dni), { name: payload.firstName, lastName: payload.lastName }, { merge: true });
+      }
+      transaction.set(doc(collection(db, "member_audit")), {
+        dni,
+        action: "CREATE",
+        before: null,
+        after: { ...normalized, firstName: payload.firstName, lastName: payload.lastName, ...geoFields },
+        source: candidate.subsidizedData ? "SUBSIDIZED_MEMBERS" : "MANUAL",
+        actor,
+        createdAt: serverTimestamp(),
+      });
     });
-    await batch.commit();
 
-    const createdSnapshot = await getDoc(doc(db, "members", dni));
+    const createdSnapshot = await getDoc(memberRef);
     const subsidizedSnapshot = await getDoc(doc(db, "subsidized_members", dni));
     const [createdRow] = await hydrateSources([createdSnapshot], subsidizedSnapshot.exists() ? [subsidizedSnapshot] : []);
     if (!createdRow) throw new Error("El socio se guardó, pero no se pudo cargar su ficha.");
@@ -938,11 +920,13 @@ export default function Socios() {
     setNotice(`✅ El DNI ${dni} quedó registrado en Socios.`);
   }
 
-  async function saveMember(row: MemberRow, draft: MemberProfile) {
+  async function saveMember(row: MemberRow, draft: MemberProfile, location: MemberLocation | null) {
     if (!user) throw new Error("No hay una sesión activa.");
     const normalized = memberProfileFromData(row.dni, draft);
     if (!normalized.firstName.trim() || !normalized.lastName.trim()) throw new Error("Nombre y apellido son obligatorios.");
     const actor = { uid: user.uid, email: user.email ?? "", name: user.displayName ?? "" };
+    const addressChanged = !sameMemberAddress(normalized.address, row.profile.address);
+    const geoFields = location || addressChanged ? addressLocationFields(location) : {};
     const payload = {
       id: row.dni,
       dni: row.dni,
@@ -950,32 +934,44 @@ export default function Socios() {
       name: normalized.firstName.trim().toUpperCase(),
       lastName: normalized.lastName.trim().toUpperCase(),
       birthDate: normalized.birthDate,
-      address: {
-        street: normalized.address.street.trim().toUpperCase(),
-        number: normalized.address.number.trim().toUpperCase(),
-        locality: normalized.address.locality.trim().toUpperCase(),
-      },
+      sex: normalized.sex ?? "",
+      address: normalized.address,
       residencyStatus: normalized.residencyStatus,
       profileStatus: normalized.profileStatus,
+      ...geoFields,
       updatedAt: serverTimestamp(),
       updatedBy: actor,
     };
-    const batch = writeBatch(db);
-    batch.set(doc(db, "members", row.dni), payload, { merge: true });
-    if (row.subsidizedData) {
-      batch.set(doc(db, "subsidized_members", row.dni), { name: payload.firstName, lastName: payload.lastName }, { merge: true });
-    }
-    batch.set(doc(collection(db, "member_audit")), {
-      dni: row.dni,
-      action: "UPDATE",
-      before: row.profile,
-      after: { ...normalized, firstName: payload.firstName, lastName: payload.lastName, address: payload.address },
-      actor,
-      createdAt: serverTimestamp(),
+    const memberRef = doc(db, "members", row.dni);
+    const previousMemberData = await runTransaction(db, async (transaction) => {
+      const current = await transaction.get(memberRef);
+      if (!current.exists()) throw new Error("Esta ficha ya no está disponible. Actualizá el listado.");
+      const before = memberProfileFromData(row.dni, current.data());
+      if (!sameMemberAddress(before.address, row.profile.address)) {
+        throw new Error("El domicilio cambió mientras editabas. Actualizá el listado antes de volver a editar.");
+      }
+      transaction.set(memberRef, payload, { merge: true });
+      const locationRef = doc(db, "member_geocodes", row.dni);
+      if (location) {
+        transaction.set(locationRef, { ...location.point, source: location.source, updatedAt: serverTimestamp() });
+      } else if (addressChanged) {
+        transaction.delete(locationRef);
+      }
+      if (row.subsidizedData) {
+        transaction.set(doc(db, "subsidized_members", row.dni), { name: payload.firstName, lastName: payload.lastName }, { merge: true });
+      }
+      transaction.set(doc(collection(db, "member_audit")), {
+        dni: row.dni,
+        action: "UPDATE",
+        before,
+        after: { ...normalized, firstName: payload.firstName, lastName: payload.lastName, ...geoFields },
+        actor,
+        createdAt: serverTimestamp(),
+      });
+      return current.data();
     });
-    await batch.commit();
 
-    const updatedMemberData = { ...row.memberData, ...payload, updatedAt: new Date(), updatedBy: actor };
+    const updatedMemberData = { ...previousMemberData, ...payload, updatedAt: new Date(), updatedBy: actor };
     const updatedRow: MemberRow = {
       ...row,
       profile: memberProfileFromData(row.dni, updatedMemberData),
@@ -1004,6 +1000,7 @@ export default function Socios() {
       createdAt: serverTimestamp(),
     });
     batch.delete(doc(db, "members", row.dni));
+    batch.delete(doc(db, "member_geocodes", row.dni));
     batch.delete(doc(db, "subsidized_members", row.dni));
     batch.delete(doc(db, "member_alerts", row.dni));
     qrSnap.forEach((snapshot) => batch.delete(snapshot.ref));
@@ -1043,57 +1040,40 @@ export default function Socios() {
   async function prepareExcelImport(file: File) {
     setError("");
     setNotice("");
+    setImportResultIssues([]);
+    setReadingImport(true);
+    baseImport.current = null;
+    setImportPreview(null);
     try {
       const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
-      const sheetName = workbook.SheetNames[0];
-      if (!sheetName) throw new Error("El archivo no contiene hojas.");
-      const sheet = workbook.Sheets[sheetName];
-      const sourceRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "", raw: true });
-      const valid: ImportedMember[] = [];
-      const issues: ImportIssue[] = [];
-      const seen = new Set<string>();
-      let duplicates = 0;
+      const preview = parseMemberWorkbook(workbook, file.name, todayKey());
+      baseImport.current = preview;
+      setImportPreview(preview);
+    } catch (importError: unknown) {
+      setError(`No se pudo leer el Excel: ${importError instanceof Error ? importError.message : String(importError)}`);
+    } finally {
+      setReadingImport(false);
+    }
+  }
 
-      sourceRows.forEach((source, index) => {
-        const row = Object.fromEntries(Object.entries(source).map(([key, value]) => [normalizeHeader(key), value]));
-        const dni = String(row.DNI ?? "").replace(/\D/g, "");
-        const firstName = String(row.NOMBRE ?? "").trim().toLocaleUpperCase("es-AR");
-        const lastName = String(row.APELLIDO ?? "").trim().toLocaleUpperCase("es-AR");
-        const sourceRow = index + 2;
-        if (!PURE_DNI_RE.test(dni)) {
-          issues.push({ row: sourceRow, dni, name: firstName, lastName, reason: "El DNI debe tener 7 u 8 dígitos" });
-          return;
-        }
-        if (!firstName || !lastName) {
-          issues.push({ row: sourceRow, dni, name: firstName, lastName, reason: "Falta nombre o apellido" });
-          return;
-        }
-        if (seen.has(dni)) {
-          duplicates += 1;
-          issues.push({ row: sourceRow, dni, name: firstName, lastName, reason: "DNI duplicado en el archivo" });
-          return;
-        }
-        seen.add(dni);
-        valid.push({
-          dni,
-          firstName,
-          lastName,
-          residencyStatus: normalizeResidency(row.RESIDENCIA),
-          sourceRow,
-        });
-      });
-
-      setImportPreview({ fileName: file.name, valid, issues, duplicates });
-    } catch (importError: any) {
-      setImportPreview(null);
-      setError(`No se pudo leer el Excel: ${importError?.message || String(importError)}`);
+  async function attachGeoRefReport(file: File) {
+    if (!baseImport.current) return;
+    setError("");
+    setReadingImport(true);
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      setImportPreview(applyGeoRefReview(baseImport.current, workbook, file.name));
+    } catch (readError: unknown) {
+      setError(readError instanceof Error ? readError.message : "No se pudo leer el informe de GeoRef.");
+    } finally {
+      setReadingImport(false);
     }
   }
 
   async function importExcelMembers() {
-    if (!user || !importPreview || !importPreview.valid.length) return;
+    if (!canImportExcel || !user || !importPreview?.valid.length || readingImport || importing) return;
     const accepted = window.confirm(
-      `Se guardarán ${importPreview.valid.length} socios. ${importPreview.issues.length} filas inválidas quedarán excluidas. ¿Continuar?`
+      `Se guardarán hasta ${importPreview.valid.length} fichas por DNI y ${importPreview.valid.filter((member) => member.georef?.point).length} domicilios ubicados. Las filas observadas se excluirán. ¿Continuar?`
     );
     if (!accepted) return;
 
@@ -1101,73 +1081,92 @@ export default function Socios() {
     setImportProgress(0);
     setError("");
     setNotice("");
+    const rejected = [...importPreview.issues];
     let importedCount = 0;
+    let locatedCount = 0;
     try {
       const actor = { uid: user.uid, email: user.email ?? "", name: user.displayName ?? "" };
-      const chunkSize = 200;
+      const chunkSize = 80;
       for (let offset = 0; offset < importPreview.valid.length; offset += chunkSize) {
         const chunk = importPreview.valid.slice(offset, offset + chunkSize);
-        const batch = writeBatch(db);
-        chunk.forEach((member) => {
-          const after = {
-            dni: member.dni,
-            firstName: member.firstName,
-            lastName: member.lastName,
-            residencyStatus: member.residencyStatus,
-            sourceRow: member.sourceRow,
-          };
-          batch.set(doc(db, "members", member.dni), {
-            id: member.dni,
-            dni: member.dni,
-            firstName: member.firstName,
-            name: member.firstName,
-            lastName: member.lastName,
-            residencyStatus: member.residencyStatus,
-            updatedAt: serverTimestamp(),
-            updatedBy: actor,
-            importedAt: serverTimestamp(),
-            importSource: importPreview.fileName,
-          }, { merge: true });
-          batch.set(doc(collection(db, "member_audit")), {
-            dni: member.dni,
-            action: "IMPORT",
-            before: null,
-            after,
-            source: "EXCEL_IMPORT",
-            sourceFile: importPreview.fileName,
-            actor,
-            createdAt: serverTimestamp(),
+        const result = await runTransaction(db, async (transaction) => {
+          const refs = chunk.map((member) => doc(db, "members", member.dni));
+          const snapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
+          const conflicts: ImportIssue[] = [];
+          let saved = 0;
+          let located = 0;
+          chunk.forEach((member, index) => {
+            const snapshot = snapshots[index];
+            const merged = mergeImportedProfile(member, snapshot.data());
+            if (merged.issue) {
+              conflicts.push(merged.issue);
+              return;
+            }
+            const { before, profile, geoFields, addressChanged, point } = merged;
+            const locationRef = doc(db, "member_geocodes", member.dni);
+            const payload = {
+              ...profile,
+              ...geoFields,
+              id: member.dni,
+              name: profile.firstName,
+              updatedAt: serverTimestamp(),
+              updatedBy: actor,
+              importedAt: serverTimestamp(),
+              importSource: importPreview.fileName,
+              ...(snapshot.exists() ? {} : { active: true, createdAt: serverTimestamp(), createdBy: actor }),
+            };
+            transaction.set(refs[index], payload, { merge: true });
+            if (point) {
+              transaction.set(locationRef, { ...point, source: "GEOREF", updatedAt: serverTimestamp() });
+              located++;
+            } else if (addressChanged && snapshot.exists()) {
+              transaction.delete(locationRef);
+            }
+            transaction.set(doc(collection(db, "member_audit")), {
+              dni: member.dni,
+              action: "IMPORT",
+              before: snapshot.exists() ? before : null,
+              after: { ...profile, ...geoFields, sourceRow: member.sourceRow },
+              source: "EXCEL_IMPORT",
+              sourceFile: importPreview.fileName,
+              actor,
+              createdAt: serverTimestamp(),
+            });
+            saved++;
           });
+          return { saved, located, conflicts };
         });
-        await batch.commit();
-        importedCount = Math.min(importPreview.valid.length, offset + chunk.length);
-        setImportProgress(importedCount);
+        importedCount += result.saved;
+        locatedCount += result.located;
+        rejected.push(...result.conflicts);
+        setImportProgress(offset + chunk.length);
       }
-      const imported = importPreview.valid.length;
-      const rejected = importPreview.issues.length;
+      baseImport.current = null;
       setImportPreview(null);
-      setNotice(`✅ Se importaron ${imported} socios. ${rejected} filas inválidas fueron excluidas.`);
-      await loadMembers(true);
-    } catch (importError: any) {
-      setError(`La importación se detuvo después de ${importedCount} socios: ${importError?.message || String(importError)}`);
+      setImportResultIssues(rejected);
+      setSelectedDni(null);
+      setNotice(`✅ Se guardaron ${importedCount} fichas y ${locatedCount} ubicaciones de GeoRef. ${rejected.length} filas quedaron para revisar.`);
+      await loadMembers(true, originFilter, true);
+    } catch (importError: unknown) {
+      setImportResultIssues(rejected);
+      setError(`La importación se detuvo después de guardar ${importedCount} fichas: ${importError instanceof Error ? importError.message : String(importError)}`);
     } finally {
       setImporting(false);
     }
   }
 
-  function exportImportIssues() {
-    if (!importPreview?.issues.length) return;
-    const worksheet = XLSX.utils.json_to_sheet(importPreview.issues.map((issue) => ({
+  function exportImportIssues(issues: ImportIssue[]) {
+    const worksheet = XLSX.utils.json_to_sheet(issues.map((issue) => ({
       Fila: issue.row,
       DNI: issue.dni,
       Nombre: issue.name,
       Apellido: issue.lastName,
       Motivo: issue.reason,
     })));
-    worksheet["!cols"] = [{ wch: 10 }, { wch: 16 }, { wch: 28 }, { wch: 28 }, { wch: 36 }];
+    worksheet["!cols"] = [{ wch: 10 }, { wch: 16 }, { wch: 28 }, { wch: 28 }, { wch: 72 }];
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Filas rechazadas");
-    XLSX.writeFile(workbook, `socios_rechazados_${todayKey()}.xlsx`);
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Filas para revisar");
+    XLSX.writeFile(workbook, `socios_para_revisar_${todayKey()}.xlsx`);
   }
 
   function exportExcel() {
@@ -1177,6 +1176,7 @@ export default function Socios() {
       Apellido: row.profile.lastName,
       Nombre: row.profile.firstName,
       "Fecha de nacimiento": row.profile.birthDate,
+      Sexo: row.profile.sex ?? "",
       Calle: row.profile.address.street,
       Número: row.profile.address.number,
       Localidad: row.profile.address.locality,
@@ -1207,12 +1207,12 @@ export default function Socios() {
         <div className="socios-actions">
           {canManageMembers && <button className="button outline" onClick={startRegistration} disabled={loading}>+ Registrar socio</button>}
           {canImportExcel && (
-            <label className={`button outline socios-file-button ${loading || importing ? "disabled" : ""}`}>
+            <label className={`button outline socios-file-button ${loading || importing || readingImport ? "disabled" : ""}`}>
               Importar Excel
               <input
                 type="file"
                 accept=".xlsx,.xls"
-                disabled={loading || importing}
+                disabled={loading || importing || readingImport}
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (file) void prepareExcelImport(file);
@@ -1248,20 +1248,34 @@ export default function Socios() {
 
       {error && <div className="socios-message error">{error}</div>}
       {notice && <div className={`socios-message ${notice.startsWith("✅") ? "success" : "info"}`}>{notice}</div>}
+      {importResultIssues.length > 0 && (
+        <div><button className="button outline" onClick={() => exportImportIssues(importResultIssues)}>Descargar filas para revisar</button></div>
+      )}
       {importPreview && (
         <Card title={`Importar ${importPreview.fileName}`}>
           <div className="socios-import-review">
             <div>{statusPill(`${importPreview.valid.length} válidos`, "ok")}</div>
             <div>{statusPill(`${importPreview.issues.length} rechazados`, importPreview.issues.length ? "danger" : "muted")}</div>
-            <div className="socios-import-copy">
-              Solo se aceptan DNI de 7 u 8 dígitos. Nombre y apellido se guardarán en mayúsculas. Las filas rechazadas no se escriben en la base.
-            </div>
+            <div className="socios-import-copy">Se actualiza la ficha por DNI con los datos del Excel. Las celdas vacías conservan los datos de la ficha.</div>
+            {importPreview.invalidBirthDates > 0 && <div className="socios-import-copy">{importPreview.invalidBirthDates} fechas de nacimiento inválidas se omitirán.</div>}
+            <div>{statusPill(`${importPreview.valid.filter((member) => member.georef?.point).length} ubicaciones para guardar`, "info")}</div>
+            <div className="socios-import-copy">{importPreview.reviewFile
+              ? `Informe de GeoRef adjunto: ${importPreview.reviewFile}`
+              : "Adjuntá el informe de GeoRef para guardar las coordenadas revisadas en el mapa."}</div>
             <div className="socios-form-actions">
-              <button className="button" onClick={() => void importExcelMembers()} disabled={importing || importPreview.valid.length === 0}>
+              <label className={`button outline socios-file-button ${importing || readingImport ? "disabled" : ""}`}>
+                {readingImport ? "Leyendo informe…" : "Adjuntar informe GeoRef"}
+                <input type="file" accept=".xlsx" disabled={importing || readingImport} onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void attachGeoRefReport(file);
+                }} />
+              </label>
+              <button className="button" onClick={() => void importExcelMembers()} disabled={importing || readingImport || importPreview.valid.length === 0}>
                 {importing ? `Importando ${importProgress} de ${importPreview.valid.length}...` : `Importar ${importPreview.valid.length} socios`}
               </button>
-              {importPreview.issues.length > 0 && <button className="button outline" onClick={exportImportIssues} disabled={importing}>Descargar rechazados</button>}
-              <button className="button ghost" onClick={() => setImportPreview(null)} disabled={importing}>Cancelar</button>
+              {importPreview.issues.length > 0 && <button className="button outline" onClick={() => exportImportIssues(importPreview.issues)} disabled={importing}>Descargar rechazados</button>}
+              <button className="button ghost" onClick={() => { baseImport.current = null; setImportPreview(null); }} disabled={importing || readingImport}>Cancelar</button>
             </div>
             {importPreview.issues.length > 0 && (
               <div className="socios-import-issues">
@@ -1304,7 +1318,7 @@ export default function Socios() {
             onRegister={registerMember}
           />
         ) : (
-          <MemberDetail row={selected} onClose={() => setSelectedDni(null)} onSave={saveMember} onDelete={deleteMember} canEdit={canManageMembers} canDelete={canDeleteMembers} canReadAdministrativePayments={canReadAdministrativePayments} />
+          <MemberDetail row={selected} onClose={() => setSelectedDni(null)} onSave={saveMember} onDelete={deleteMember} canEdit={canManageMembers} canDelete={canDeleteMembers} canReadAdministrativePayments={canReadAdministrativePayments} canReadLocation={role === "root" || role === "administrador"} />
         )}
       </div>
     </div>
@@ -1314,9 +1328,10 @@ export default function Socios() {
 function RegisterMemberForm({ candidate, onCancel, onRegister }: {
   candidate: RegistrationCandidate;
   onCancel: () => void;
-  onRegister: (candidate: RegistrationCandidate, draft: MemberProfile) => Promise<void>;
+  onRegister: (candidate: RegistrationCandidate, draft: MemberProfile, location: MemberLocation | null) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<MemberProfile>(candidate.profile);
+  const [addressDraft, setAddressDraft] = useState<AddressDraft>(() => ({ text: formatMemberAddress(candidate.profile.address), location: null }));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -1325,7 +1340,8 @@ function RegisterMemberForm({ candidate, onCancel, onRegister }: {
     setSaving(true);
     setMessage("");
     try {
-      await onRegister(candidate, draft);
+      const address = addressFromDraft(addressDraft, candidate.profile.address);
+      await onRegister(candidate, { ...draft, address }, addressDraft.location);
     } catch (registerError: any) {
       setMessage(registerError?.message || String(registerError));
     } finally {
@@ -1365,10 +1381,9 @@ function RegisterMemberForm({ candidate, onCancel, onRegister }: {
           <label><span>Nombre *</span><input className="input" value={draft.firstName} onChange={(event) => setDraft({ ...draft, firstName: event.target.value })} /></label>
           <label><span>Apellido *</span><input className="input" value={draft.lastName} onChange={(event) => setDraft({ ...draft, lastName: event.target.value })} /></label>
           <label><span>Fecha de nacimiento</span><input type="date" className="input" value={draft.birthDate} onChange={(event) => setDraft({ ...draft, birthDate: event.target.value })} /></label>
-          <label><span>Calle</span><input className="input" value={draft.address.street} onChange={(event) => setDraft({ ...draft, address: { ...draft.address, street: event.target.value } })} /></label>
-          <label><span>Número</span><input className="input" value={draft.address.number} onChange={(event) => setDraft({ ...draft, address: { ...draft.address, number: event.target.value } })} /></label>
-          <label><span>Localidad</span><input className="input" value={draft.address.locality} onChange={(event) => setDraft({ ...draft, address: { ...draft.address, locality: event.target.value } })} /></label>
+          <label><span>Sexo</span><input className="input" value={draft.sex ?? ""} onChange={(event) => setDraft({ ...draft, sex: event.target.value })} /></label>
         </div>
+        <MemberAddressField draft={addressDraft} onChange={setAddressDraft} residency={draft.residencyStatus} disabled={saving} />
         <label>
           <span>Residencia</span>
           <select className="input" value={draft.residencyStatus} onChange={(event) => setDraft({ ...draft, residencyStatus: event.target.value as ResidencyStatus })}>
@@ -1426,17 +1441,19 @@ function summarizeSales(sales: DocumentData[]): PurchaseSummary {
   return summary;
 }
 
-function MemberDetail({ row, onClose, onSave, onDelete, canEdit, canDelete, canReadAdministrativePayments }: {
+function MemberDetail({ row, onClose, onSave, onDelete, canEdit, canDelete, canReadAdministrativePayments, canReadLocation }: {
   row: MemberRow | null;
   onClose: () => void;
-  onSave: (row: MemberRow, draft: MemberProfile) => Promise<void>;
+  onSave: (row: MemberRow, draft: MemberProfile, location: MemberLocation | null) => Promise<void>;
   onDelete: (row: MemberRow) => Promise<void>;
   canEdit: boolean;
   canDelete: boolean;
   canReadAdministrativePayments: boolean;
+  canReadLocation: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<MemberProfile | null>(null);
+  const [addressDraft, setAddressDraft] = useState<AddressDraft>({ text: "", location: null });
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [message, setMessage] = useState("");
@@ -1482,7 +1499,8 @@ function MemberDetail({ row, onClose, onSave, onDelete, canEdit, canDelete, canR
     if (!draft) return;
     setSaving(true); setMessage("");
     try {
-      await onSave(row!, draft);
+      const address = addressFromDraft(addressDraft, draft.address);
+      await onSave(row!, { ...draft, address }, addressDraft.location);
       setEditing(false);
       setMessage("✅ Cambios guardados y auditoría registrada.");
       setReloadToken((value) => value + 1);
@@ -1507,13 +1525,31 @@ function MemberDetail({ row, onClose, onSave, onDelete, canEdit, canDelete, canR
         <label><span>Nombre *</span><input className="input" value={draft.firstName} onChange={(event) => setDraft({ ...draft, firstName: event.target.value })} /></label>
         <label><span>Apellido *</span><input className="input" value={draft.lastName} onChange={(event) => setDraft({ ...draft, lastName: event.target.value })} /></label>
         <label><span>Fecha de nacimiento</span><input type="date" className="input" value={draft.birthDate} onChange={(event) => setDraft({ ...draft, birthDate: event.target.value })} /></label>
-        <label><span>Calle</span><input className="input" value={draft.address.street} onChange={(event) => setDraft({ ...draft, address: { ...draft.address, street: event.target.value } })} /></label>
-        <label><span>Número</span><input className="input" value={draft.address.number} onChange={(event) => setDraft({ ...draft, address: { ...draft.address, number: event.target.value } })} /></label>
-        <label><span>Localidad</span><input className="input" value={draft.address.locality} onChange={(event) => setDraft({ ...draft, address: { ...draft.address, locality: event.target.value } })} /></label>
+        <label><span>Sexo</span><input className="input" value={draft.sex ?? ""} onChange={(event) => setDraft({ ...draft, sex: event.target.value })} /></label>
       </div>
+      <MemberAddressField draft={addressDraft} onChange={setAddressDraft} residency={draft.residencyStatus} disabled={saving}
+        savedDni={canReadLocation && row.memberData?.georefStatus === "UBICADO" ? row.dni : undefined} />
       <label><span>Residencia</span><select className="input" value={draft.residencyStatus} onChange={(event) => setDraft({ ...draft, residencyStatus: event.target.value as ResidencyStatus })}><option value="SIN_VERIFICAR">Sin verificar</option><option value="SAN_ISIDRO">San Isidro</option><option value="FUERA_SAN_ISIDRO">Fuera de San Isidro</option></select></label>
       <div className="socios-form-actions"><button className="button" disabled={saving}>{saving ? "Guardando..." : "Guardar cambios"}</button><button type="button" className="button outline" onClick={() => { setEditing(false); setDraft(row.profile); }} disabled={saving}>Cancelar</button></div>
-    </form> : <section><div className="socios-section-heading"><h3>Datos personales</h3>{canEdit && row.existsInMembers && <button className="button outline socios-small-button" onClick={() => { setDraft(row.profile); setEditing(true); }}>Editar</button>}</div><div className="socios-detail-grid"><DetailItem label="DNI" value={row.dni} /><DetailItem label="Nacimiento" value={formatDateKey(row.profile.birthDate)} /><DetailItem label="Domicilio" value={addressLabel(row.profile)} /><DetailItem label="Residencia" value={residencyLabel(row.profile.residencyStatus)} /></div></section>}
+    </form> : <section>
+      <div className="socios-section-heading"><h3>Datos personales</h3>{canEdit && row.existsInMembers && (
+        <button className="button outline socios-small-button" onClick={() => {
+          setDraft(row.profile);
+          setAddressDraft({ text: formatMemberAddress(row.profile.address), location: null });
+          setEditing(true);
+        }}>Editar</button>
+      )}</div>
+      <div className="socios-detail-grid">
+        <DetailItem label="DNI" value={row.dni} />
+        <DetailItem label="Nacimiento" value={formatDateKey(row.profile.birthDate)} />
+        <DetailItem label="Sexo" value={row.profile.sex || "—"} />
+        <DetailItem label="Domicilio" value={addressLabel(row.profile)} />
+        <DetailItem label="Residencia" value={residencyLabel(row.profile.residencyStatus)} />
+        {row.existsInMembers && <DetailItem label="Ubicación" value={row.memberData?.georefStatus === "UBICADO"
+          ? row.memberData.georefSource === "MANUAL" ? "Ubicado manualmente" : "Ubicado con GeoRef"
+          : row.memberData?.georefNote || "Pendiente de ubicación"} />}
+      </div>
+    </section>}
 
     <section><h3>Beneficios</h3><div className="socios-detail-grid"><DetailItem label="Subvención" value={hasActiveSubsidy(row) ? "Activa" : row.subsidizedData ? "Inactiva o vencida" : "No registrada"} /><DetailItem label="Vencimiento subvención" value={formatDate(row.subsidizedData?.expiresAt)} /><DetailItem label="Retiros subvencionados" value={Number(row.subsidizedData?.totalWithdrawals ?? 0)} /><DetailItem label="Lote" value={hasActiveBundle(row) ? "Activo" : bundle ? "Agotado o vencido" : "No registrado"} /><DetailItem label="Viandas disponibles" value={Number(bundle?.remaining ?? 0)} /><DetailItem label="Vencimiento lote" value={formatDate(bundle?.expiresAt)} /></div></section>
     <section><h3>Alerta</h3>{activeAlert ? <div className={`socios-alert ${row.alert?.level === "IMPORTANTE" ? "important" : ""}`}><strong>{row.alert?.level === "IMPORTANTE" ? "Importante" : "Información"}</strong><p>{row.alert?.message}</p><span>Vigencia: {row.alert?.validUntil ? formatDateKey(row.alert.validUntil) : "sin vencimiento"}</span></div> : <div className="socios-muted-box">No tiene alertas activas.</div>}</section>

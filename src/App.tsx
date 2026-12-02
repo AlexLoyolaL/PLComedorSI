@@ -5,7 +5,7 @@ import Cocina from "./pages/Cocina";
 import Supervisor from "./pages/Supervisor";
 import AdminViandasPage from "./pages/AdminViandas";
 import RendicionPage from "./pages/Rendicion";
-import { useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import Gabinete from "./pages/Gabinete";
 import AdminRolesPage from "./pages/AdminRoles";
 import AuditoriaRendicionPage from "./pages/AuditoriaRendicion";
@@ -13,7 +13,9 @@ import ListadoQRPage from "./pages/ListadoQR";
 import SociosPage from "./pages/Socios";
 import Cobros from "./pages/Cobros";
 
-type Tab = "caja" | "cobros" | "cocina" | "super" | "admin" | "rendicion" | "gabinete" | "adminRoles" | "auditoria" | "listadoQR" | "socios";
+const MapaSocios = lazy(() => import("./pages/MapaSocios"));
+
+type Tab = "caja" | "cobros" | "cocina" | "super" | "admin" | "rendicion" | "gabinete" | "adminRoles" | "auditoria" | "listadoQR" | "socios" | "mapa";
 type Theme = "light" | "dark";
 const THEME_KEY = "puerto-libre.theme";
 
@@ -28,6 +30,7 @@ function readTheme(): Theme {
 export default function App() {
   const { user, role, loading, logout } = useAuth();
   const [tab, setTab] = useState<Tab>("caja");
+  const [mapMemberDni, setMapMemberDni] = useState<string>();
   const [theme, setTheme] = useState<Theme>(readTheme);
 
   useEffect(() => {
@@ -195,9 +198,18 @@ export default function App() {
           </button>
         )}
 
-        {!isCobrador && <button className={`tab ${tab === "socios" ? "active" : ""}`} onClick={() => setTab("socios")}>
+        {!isCobrador && <button className={`tab ${tab === "socios" ? "active" : ""}`} onClick={() => {
+          setMapMemberDni(undefined);
+          setTab("socios");
+        }}>
           👥 Socios
         </button>}
+
+        {(isRoot || isAdmin) && (
+          <button className={`tab ${tab === "mapa" ? "active" : ""}`} onClick={() => setTab("mapa")}>
+            📍 Mapa de socios
+          </button>
+        )}
 
         {canSeeCobros && (
           <button className={`tab ${tab === "cobros" ? "active" : ""}`} onClick={() => setTab("cobros")}>
@@ -224,7 +236,12 @@ export default function App() {
         {tab === "adminRoles" && isRoot && <AdminRolesPage />}
         {tab === "auditoria" && (isRoot || isAdmin || isVisor) && <AuditoriaRendicionPage />}
         {tab === "listadoQR" && isRoot && <ListadoQRPage />}
-        {tab === "socios" && !isCobrador && <SociosPage />}
+        {tab === "socios" && !isCobrador && <SociosPage key={mapMemberDni ?? "socios"} initialDni={mapMemberDni} />}
+        {tab === "mapa" && (isRoot || isAdmin) && (
+          <Suspense fallback={<p>Cargando mapa…</p>}>
+            <MapaSocios onOpenProfile={(dni) => { setMapMemberDni(dni); setTab("socios"); }} />
+          </Suspense>
+        )}
       </div>
     </div>
   );
