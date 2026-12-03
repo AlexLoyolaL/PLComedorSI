@@ -360,7 +360,7 @@ function mergeRows(existing: MemberRow[], incoming: MemberRow[]) {
   return Array.from(merged.values());
 }
 
-export default function Socios({ initialDni }: { initialDni?: string }) {
+export default function Socios({ initialDni, canReadLocation }: { initialDni?: string; canReadLocation: boolean }) {
   const { user, role } = useAuth();
   const canImportExcel = role === "root";
   const canManageMembers = role === "root" || role === "administrador" || role === "administrativo";
@@ -1318,7 +1318,7 @@ export default function Socios({ initialDni }: { initialDni?: string }) {
             onRegister={registerMember}
           />
         ) : (
-          <MemberDetail row={selected} onClose={() => setSelectedDni(null)} onSave={saveMember} onDelete={deleteMember} canEdit={canManageMembers} canDelete={canDeleteMembers} canReadAdministrativePayments={canReadAdministrativePayments} canReadLocation={role === "root" || role === "administrador"} />
+          <MemberDetail row={selected} onClose={() => setSelectedDni(null)} onSave={saveMember} onDelete={deleteMember} canEdit={canManageMembers} canDelete={canDeleteMembers} canReadAdministrativePayments={canReadAdministrativePayments} canReadLocation={canReadLocation} />
         )}
       </div>
     </div>

@@ -99,6 +99,7 @@ export default function App() {
   const isAdministrativo = role === "administrativo";
   const isCocina = role === "cocina";
   const isCobrador = role === "cobrador";
+  const canSeeMap = isRoot || isVisor;
   
   // NUEVO: Extraemos Gabinete en su propia variable aislada
   const isGabinete = role === "gabinete"; 
@@ -205,7 +206,7 @@ export default function App() {
           👥 Socios
         </button>}
 
-        {(isRoot || isAdmin) && (
+        {canSeeMap && (
           <button className={`tab ${tab === "mapa" ? "active" : ""}`} onClick={() => setTab("mapa")}>
             📍 Mapa de socios
           </button>
@@ -236,8 +237,10 @@ export default function App() {
         {tab === "adminRoles" && isRoot && <AdminRolesPage />}
         {tab === "auditoria" && (isRoot || isAdmin || isVisor) && <AuditoriaRendicionPage />}
         {tab === "listadoQR" && isRoot && <ListadoQRPage />}
-        {tab === "socios" && !isCobrador && <SociosPage key={mapMemberDni ?? "socios"} initialDni={mapMemberDni} />}
-        {tab === "mapa" && (isRoot || isAdmin) && (
+        {tab === "socios" && !isCobrador && (
+          <SociosPage key={mapMemberDni ?? "socios"} initialDni={mapMemberDni} canReadLocation={canSeeMap} />
+        )}
+        {tab === "mapa" && canSeeMap && (
           <Suspense fallback={<p>Cargando mapa…</p>}>
             <MapaSocios onOpenProfile={(dni) => { setMapMemberDni(dni); setTab("socios"); }} />
           </Suspense>

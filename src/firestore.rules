@@ -9,7 +9,7 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/app/roles).data;
     }
     function isRoot() {
-      return signedIn() && getRoles().root[request.auth.uid] == true;
+      return signedIn() && getRoles().get('root', {}).get(request.auth.uid, false) == true;
     }
     // Al poner el rol superior PRIMERO, evitamos que Firebase busque en mapas donde el usuario no está
     function isAdmin() {
@@ -218,9 +218,11 @@ service cloud.firestore {
       allow delete: if isRoot();
     }
 
-    // Las coordenadas precisas se reservan a administración. La ficha conserva el estado de la revisión.
+    // Solo ROOT y Directores pueden consultar las coordenadas guardadas.
     match /member_geocodes/{id} {
-      allow read: if isAdmin();
+      allow read: if signedIn() && (
+        isRoot() || getRoles().get('directores', {}).get(request.auth.uid, false) == true
+      );
       allow create, update: if (
           isRoot() || (
             isAdministrativo()
