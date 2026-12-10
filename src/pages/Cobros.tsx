@@ -15,6 +15,7 @@ import { resolveMemberDni } from "../lib/memberId";
 import {
   administrativeContributionTypeLabel,
   administrativeItemPeriod,
+  administrativeMonthLabel,
   administrativeTodayKey,
   createAdministrativePayment,
   listenAdministrativePayments,
@@ -34,8 +35,8 @@ import { useAuth } from "../state/AuthContext";
 import { Card } from "../ui/Card";
 import {
   ADMINISTRATIVE_PRICE_VALIDITY,
+  administrativeMonthlyContributionPrice,
   administrativePriceQuote,
-  administrativeRangePrice,
   CENTER_CONCEPTS,
   CENTER_LABELS,
   centerConceptLabel,
@@ -59,7 +60,7 @@ type ContributionType = "CUOTA" | "INSCRIPCION" | "REINCORPORACION";
 type FormState = {
   enabled: Record<AdministrativeConcept, boolean>;
   contributionTypes: Record<ContributionType, boolean>;
-  contributionAmounts: Record<ContributionType, string>;
+  contributionAmounts: Record<Exclude<ContributionType, "CUOTA">, string>;
   contributionStart: string;
   contributionEnd: string;
   lockerAmount: string;
@@ -113,7 +114,7 @@ function blankForm(): FormState {
       ACTIVIDAD_2_SEMANAL: false,
     },
     contributionTypes: { CUOTA: true, INSCRIPCION: false, REINCORPORACION: false },
-    contributionAmounts: { CUOTA: "", INSCRIPCION: "", REINCORPORACION: "" },
+    contributionAmounts: { INSCRIPCION: "", REINCORPORACION: "" },
     contributionStart: currentMonth,
     contributionEnd: currentMonth,
     lockerAmount: "",
@@ -252,15 +253,6 @@ function applyCatalogPrices(
     residencyStatus,
   });
   const currentMonth = administrativeTodayKey().slice(0, 7);
-  const contributionQuota = administrativeRangePrice({
-    centerId,
-    concept: "BONO_CONTRIBUCION",
-    detail: "CUOTA",
-    paymentMethod,
-    from: form.contributionStart,
-    to: form.contributionEnd,
-    residencyStatus,
-  });
   const contributionRegistration = quote("BONO_CONTRIBUCION", "INSCRIPCION", currentMonth);
   const contributionReinstatement = quote("BONO_CONTRIBUCION", "REINCORPORACION", currentMonth);
   const locker = quote("LOCKER", "ALQUILER", form.lockerStart || currentMonth);
@@ -273,9 +265,6 @@ function applyCatalogPrices(
     ...form,
     paymentMethod,
     contributionAmounts: {
-      CUOTA: contributionQuota.status === "PRICED" && contributionQuota.amount != null
-        ? String(contributionQuota.amount)
-        : form.contributionAmounts.CUOTA,
       INSCRIPCION: quoteAmount(contributionRegistration, form.contributionAmounts.INSCRIPCION),
       REINCORPORACION: quoteAmount(contributionReinstatement, form.contributionAmounts.REINCORPORACION),
     },
@@ -326,6 +315,9 @@ export default function Cobros() {
   useEffect(() => {
     setForm(blankForm());
     setSelectedMember(null);
+    setSearch("");
+    setSearchError("");
+    setCandidates([]);
     setMemberPayments([]);
     setMessage("");
   }, [centerId]);
@@ -351,12 +343,24 @@ export default function Cobros() {
   }, [selectedMember, centerId]);
 
   const pricingResidency = selectedMember?.residencyStatus ?? "SIN_VERIFICAR";
+  const contributionQuota = administrativeMonthlyContributionPrice({
+    centerId,
+    paymentMethod: form.paymentMethod,
+    from: form.contributionStart,
+    to: form.contributionEnd,
+    residencyStatus: pricingResidency,
+  });
+  const contributionQuotaAmount = contributionQuota.status === "PRICED" ? contributionQuota.amount : null;
+  const contributionQuotaError = contributionQuota.status === "INVALID_PERIOD"
+    ? "Elegí un período de hasta 60 meses, con Desde anterior o igual a Hasta."
+    : contributionQuota.status === "MISSING_RATE"
+      ? `No hay un arancel de cuota cargado para ${administrativeMonthLabel(contributionQuota.rateMonth)}.`
+      : "";
+  const invalidContributionQuota = form.enabled.BONO_CONTRIBUCION && form.contributionTypes.CUOTA && Boolean(contributionQuotaError);
   const pricingTrigger = [
     ...Object.entries(form.enabled).map(([concept, enabled]) => `${concept}:${enabled}`),
     ...Object.entries(form.contributionTypes).map(([type, enabled]) => `${type}:${enabled}`),
     form.paymentMethod,
-    form.contributionStart,
-    form.contributionEnd,
     form.lockerStart,
     form.guestVisitDate,
     form.poolSeason,
@@ -369,8 +373,7 @@ export default function Cobros() {
     void pricingTrigger;
     setForm((current) => {
       const priced = applyCatalogPrices(current, centerId, current.paymentMethod, pricingResidency);
-      const unchanged = priced.contributionAmounts.CUOTA === current.contributionAmounts.CUOTA
-        && priced.contributionAmounts.INSCRIPCION === current.contributionAmounts.INSCRIPCION
+      const unchanged = priced.contributionAmounts.INSCRIPCION === current.contributionAmounts.INSCRIPCION
         && priced.contributionAmounts.REINCORPORACION === current.contributionAmounts.REINCORPORACION
         && priced.lockerAmount === current.lockerAmount
         && priced.guestAmount === current.guestAmount
@@ -390,7 +393,11 @@ export default function Cobros() {
   }), [activeToday]);
   const formTotal = useMemo(() => (
     (form.enabled.BONO_CONTRIBUCION
-      ? CONTRIBUTION_TYPES.reduce((sum, type) => sum + (form.contributionTypes[type] ? numericAmount(form.contributionAmounts[type]) : 0), 0)
+      ? CONTRIBUTION_TYPES.reduce((sum, type) => {
+        if (!form.contributionTypes[type]) return sum;
+        const amount = type === "CUOTA" ? contributionQuotaAmount ?? 0 : numericAmount(form.contributionAmounts[type]);
+        return sum + amount;
+      }, 0)
       : 0)
     + (form.enabled.LOCKER ? numericAmount(form.lockerAmount) : 0)
     + (form.enabled.INVITADO ? numericAmount(form.guestAmount) : 0)
@@ -398,7 +405,7 @@ export default function Cobros() {
     + (form.enabled.INSCRIPCION_ACTIVIDADES ? numericAmount(form.activityRegistrationAmount) : 0)
     + (form.enabled.ACTIVIDAD_1_SEMANAL ? numericAmount(form.activityOneAmount) : 0)
     + (form.enabled.ACTIVIDAD_2_SEMANAL ? numericAmount(form.activityTwoAmount) : 0)
-  ), [form]);
+  ), [form, contributionQuotaAmount]);
   const guestUnavailable = administrativePriceQuote({
     centerId,
     concept: "INVITADO",
@@ -410,15 +417,20 @@ export default function Cobros() {
 
   function selectMember(member: MemberOption) {
     setSelectedMember(member);
-    setSearch(member.dni);
     setCandidates([]);
     setSearchError("");
     setMessage("");
   }
 
+  function resetPayment() {
+    setSelectedMember(null);
+    setSearch("");
+    setForm(blankForm());
+  }
+
   async function lookupMember() {
     const term = search.trim();
-    if (!term) return;
+    if (!term || searching || selectedMember) return;
     setSearching(true);
     setSearchError("");
     setCandidates([]);
@@ -428,7 +440,7 @@ export default function Cobros() {
         const dni = await resolveMemberDni(term);
         if (!dni) throw new Error("No se pudo identificar el DNI del socio.");
         const snapshot = await getDoc(doc(db, "members", dni));
-        if (!snapshot.exists()) throw new Error("El DNI no está registrado en Socios.");
+        if (!snapshot.exists()) throw new Error("Este DNI no figura en el padrón. La ficha debe darse de alta en Socios antes de cobrar.");
         const data = snapshot.data();
         selectMember({
           dni,
@@ -500,18 +512,16 @@ export default function Cobros() {
       if (!selectedContributionTypes.length) {
         throw new Error("Seleccioná al menos un tipo dentro de Bono contribución.");
       }
-      if (form.contributionTypes.CUOTA && (!form.contributionStart || !form.contributionEnd)) {
-        throw new Error("Indicá desde y hasta cuándo cubre el bono contribución.");
-      }
       const contributionStart = form.contributionTypes.CUOTA ? monthlyPeriod(form.contributionStart) : null;
       const contributionEnd = form.contributionTypes.CUOTA ? monthlyPeriod(form.contributionEnd) : null;
-      if (form.contributionTypes.CUOTA && (!contributionStart || !contributionEnd || form.contributionStart > form.contributionEnd)) {
-        throw new Error("El período del bono contribución debe tener meses válidos y Desde no puede ser posterior a Hasta.");
-      }
       selectedContributionTypes.forEach((type) => {
+        const amount = type === "CUOTA"
+          ? contributionQuotaAmount
+          : requiredAmount(form.contributionAmounts[type], contributionTypeLabel(type, centerId).toLocaleLowerCase("es-AR"));
+        if (amount === null) throw new Error(contributionQuotaError);
         items.push({
           concept: "BONO_CONTRIBUCION",
-          amount: requiredAmount(form.contributionAmounts[type], contributionTypeLabel(type, centerId).toLocaleLowerCase("es-AR")),
+          amount,
           detail: type,
           periodStart: type === "CUOTA" ? contributionStart?.start ?? null : null,
           periodEnd: type === "CUOTA" ? contributionEnd?.end ?? null : null,
@@ -638,6 +648,7 @@ export default function Cobros() {
 
   async function submitPayment(event: React.FormEvent) {
     event.preventDefault();
+    if (!canWrite || saving) return;
     setSaving(true);
     setMessage("");
     try {
@@ -661,8 +672,8 @@ export default function Cobros() {
         notes: form.notes.trim(),
         operator: actor,
       });
-      setForm(blankForm());
-      setMessage(`✅ Cuota y servicio por ${money(totalAmount)} registrado con ${items.length} concepto${items.length === 1 ? "" : "s"}.`);
+      resetPayment();
+      setMessage(`✅ Cobro de ${money(totalAmount)} registrado para ${memberName(selectedMember)} (DNI ${selectedMember.dni}).`);
     } catch (error: unknown) {
       setMessage(errorMessage(error));
     } finally {
@@ -680,11 +691,13 @@ export default function Cobros() {
     }
   }
 
+  const paymentFeedback = message && <div className={`socios-message ${message.startsWith("✅") ? "success" : "error"}`} role="status">{message}</div>;
+
   return <div className="cobros-page">
     <div className="cobros-heading">
       <div><h1>Cuotas y Servicios</h1><p>Registro y rendición de cuotas y servicios por sede.</p></div>
       <div className="cobros-center-control">
-        <label><span>Sede activa</span>{allowedCenters.length > 1 ? <select className="input" value={centerId} onChange={(event) => setCenterId(event.target.value as CenterId)}>{allowedCenters.map((item) => <option key={item} value={item}>{CENTER_LABELS[item]}</option>)}</select> : <strong>{CENTER_LABELS[centerId]}</strong>}</label>
+        <label><span>Sede activa</span>{allowedCenters.length > 1 ? <select className="input" value={centerId} disabled={searching || saving} onChange={(event) => setCenterId(event.target.value as CenterId)}>{allowedCenters.map((item) => <option key={item} value={item}>{CENTER_LABELS[item]}</option>)}</select> : <strong>{CENTER_LABELS[centerId]}</strong>}</label>
         {!canWrite && <span className="badge">Solo consulta</span>}
       </div>
     </div>
@@ -703,20 +716,26 @@ export default function Cobros() {
 
     <div className="cobros-layout">
       <div className="grid">
-        <Card title="1) Buscar socio">
-          <form className="cobros-search" onSubmit={(event) => { event.preventDefault(); void lookupMember(); }}>
-            <input className="input" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="DNI, carnet, apellido o nombre" autoFocus />
-            <button className="button" disabled={searching}>{searching ? "Buscando..." : "Buscar"}</button>
-          </form>
-          {searchError && <div className="socios-message error cobros-message">{searchError}</div>}
-          {candidates.length > 0 && <div className="cobros-candidates">{candidates.map((member) => <button type="button" key={member.dni} onClick={() => selectMember(member)}><strong>{memberName(member)}</strong><span>DNI {member.dni}</span></button>)}</div>}
+        <Card title="1) Identificar al socio" right={selectedMember && (
+          <button type="button" className="button outline" disabled={saving} onClick={() => { resetPayment(); setMessage(""); }}>Cambiar socio</button>
+        )}>
+          {!selectedMember && <>
+            <form className="cobros-search" onSubmit={(event) => { event.preventDefault(); void lookupMember(); }}>
+              <input className="input" value={search} onChange={(event) => setSearch(event.target.value)}
+                placeholder="DNI, carnet, apellido o nombre" aria-label="DNI, carnet, apellido o nombre" readOnly={searching} autoFocus />
+              <button className="button" disabled={searching || !search.trim()}>{searching ? "Buscando..." : "Buscar"}</button>
+            </form>
+            {searchError && <div className="socios-message error cobros-message" role="alert">{searchError}</div>}
+            {candidates.length > 0 && <div className="cobros-candidates">{candidates.map((member) => <button type="button" key={member.dni} onClick={() => selectMember(member)}><strong>{memberName(member)}</strong><span>DNI {member.dni}</span></button>)}</div>}
+            {paymentFeedback}
+          </>}
           {selectedMember && <div className="cobros-selected"><span>Socio seleccionado</span><strong>{memberName(selectedMember)}</strong><small>DNI {selectedMember.dni} · {residencyLabel(selectedMember.residencyStatus)}</small></div>}
           {selectedMember?.residencyStatus === "SIN_VERIFICAR" && <div className="socios-message info cobros-message">El domicilio todavía no está verificado. Se aplican los valores generales hasta que se actualice la ficha del socio.</div>}
           {selectedMember?.residencyStatus === "FUERA_SAN_ISIDRO" && <div className="socios-message info cobros-message">Se aplican los valores para socios con domicilio fuera del partido. Los conceptos sin arancel diferencial conservan el valor general.</div>}
         </Card>
 
         <Card title="2) Conceptos e importes">
-          <form className="cobros-form" onSubmit={submitPayment}>
+          {selectedMember ? <form className="cobros-form" onSubmit={submitPayment}>
             <div className="cobros-concept-options">
               {availableConcepts.map((concept) => <label key={concept} className={`cobros-concept-check ${form.enabled[concept] ? "active" : ""}`}>
                 <input type="checkbox" checked={form.enabled[concept]} disabled={concept === "INVITADO" && guestUnavailable && !form.enabled[concept]} onChange={() => toggleConcept(concept)} />
@@ -733,7 +752,21 @@ export default function Cobros() {
                   <span>{contributionTypeLabel(type, centerId)}</span>
                 </label>)}
               </div>
-              {form.contributionTypes.CUOTA && <div className="cobros-two-cols"><label><span>{contributionTypeLabel("CUOTA", centerId)} - importe</span><input type="number" min="0" step="0.01" className="input" value={form.contributionAmounts.CUOTA} onChange={(event) => setForm((current) => ({ ...current, contributionAmounts: { ...current.contributionAmounts, CUOTA: event.target.value } }))} /></label><label><span>Desde (mes/año)</span><input type="month" className="input" value={form.contributionStart} onChange={(event) => setForm({ ...form, contributionStart: event.target.value })} /></label><label><span>Hasta (mes/año)</span><input type="month" className="input" value={form.contributionEnd} onChange={(event) => setForm({ ...form, contributionEnd: event.target.value })} /></label></div>}
+              {form.contributionTypes.CUOTA && <>
+                <div className="cobros-two-cols">
+                  <label><span>Desde (mes/año)</span><input type="month" className="input" value={form.contributionStart} onChange={(event) => setForm({ ...form, contributionStart: event.target.value })} /></label>
+                  <label><span>Hasta (mes/año)</span><input type="month" className="input" value={form.contributionEnd} onChange={(event) => setForm({ ...form, contributionEnd: event.target.value })} /></label>
+                </div>
+                <label>
+                  <span>Importe de la cuota</span>
+                  <input className="input" readOnly value={contributionQuotaAmount === null ? "" : money(contributionQuotaAmount)} />
+                </label>
+                {contributionQuota.status === "PRICED" ? <div className="cobros-rate-note">
+                  {contributionQuota.segments.map(({ rateMonth, months, monthlyAmount, subtotal }) => <div key={rateMonth}>
+                    {months === 1 ? "1 mes" : `${months} meses`} × {money(monthlyAmount)} ({administrativeMonthLabel(rateMonth)}) = {money(subtotal)}
+                  </div>)}
+                </div> : <div className="socios-message error">{contributionQuotaError}</div>}
+              </>}
               {form.contributionTypes.INSCRIPCION && centerId === "PUERTO_LIBRE" && <label><span>Inscripción - importe</span><input type="number" min="0" step="0.01" className="input" value={form.contributionAmounts.INSCRIPCION} onChange={(event) => setForm((current) => ({ ...current, contributionAmounts: { ...current.contributionAmounts, INSCRIPCION: event.target.value } }))} /></label>}
               {form.contributionTypes.REINCORPORACION && centerId === "PUERTO_LIBRE" && <label><span>Reincorporación - importe</span><input type="number" min="0" step="0.01" className="input" value={form.contributionAmounts.REINCORPORACION} onChange={(event) => setForm((current) => ({ ...current, contributionAmounts: { ...current.contributionAmounts, REINCORPORACION: event.target.value } }))} /></label>}
             </section>}
@@ -774,20 +807,20 @@ export default function Cobros() {
 
             <section className="cobros-payment-panel">
               <h3>Comprobante y pago</h3>
-              <div className="cobros-rate-note">Aranceles cargados para {ADMINISTRATIVE_PRICE_VALIDITY.label}. En períodos que atraviesan un cambio de arancel, cada mes se suma con su valor vigente. Los importes siguen editables para contemplar excepciones autorizadas.</div>
+              <div className="cobros-rate-note">Aranceles cargados para {ADMINISTRATIVE_PRICE_VALIDITY.label}.</div>
               <div className="cobros-two-cols"><label><span>Medio de pago</span><select className="input" value={form.paymentMethod} onChange={(event) => setForm({ ...form, paymentMethod: event.target.value as AdministrativePaymentMethod })}><option value="EFECTIVO">Efectivo</option><option value="MP">Pago virtual</option></select></label><label><span>Número de recibo / comprobante</span><input className="input" value={form.receiptNumber} onChange={(event) => setForm({ ...form, receiptNumber: event.target.value })} /></label></div>
               <label><span>Observaciones</span><textarea rows={2} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>
               <div className="cobros-form-total"><span>Total del comprobante</span><strong>{money(formTotal)}</strong></div>
             </section>
 
-            {message && <div className={`socios-message ${message.startsWith("✅") ? "success" : "error"}`}>{message}</div>}
-            <button className="button" disabled={!canWrite || saving || !selectedMember || formTotal <= 0 || Boolean(todayClosure)}>{saving ? "Guardando..." : `Registrar cuota y servicio por ${money(formTotal)}`}</button>
-          </form>
+            {paymentFeedback}
+            <button className="button" disabled={!canWrite || saving || invalidContributionQuota || formTotal <= 0 || Boolean(todayClosure)}>{saving ? "Guardando..." : `Registrar cuota y servicio por ${money(formTotal)}`}</button>
+          </form> : <p className="socios-muted-box">Seleccioná al socio que va a figurar en el comprobante para continuar.</p>}
         </Card>
       </div>
 
       <div className="grid">
-        <PaymentTable title={selectedMember ? `Historial de ${memberName(selectedMember)}` : "Historial del socio"} payments={memberPayments} empty="Seleccioná un socio para corroborar sus pagos." canVoid={canWrite && !todayClosure} onVoid={voidPayment} />
+        {selectedMember && <PaymentTable title={`Historial de ${memberName(selectedMember)}`} payments={memberPayments} empty="El socio no tiene pagos registrados en esta sede." canVoid={canWrite && !todayClosure} onVoid={voidPayment} />}
         <PaymentTable title={`Movimientos de hoy · ${administrativeTodayKey()}`} payments={todayPayments} empty="Todavía no se registraron cuotas ni servicios hoy." canVoid={canWrite && !todayClosure} onVoid={voidPayment} />
       </div>
     </div></> : <CobrosRendicion centerId={centerId} canClose={canWrite} />}

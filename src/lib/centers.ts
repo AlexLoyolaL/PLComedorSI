@@ -122,49 +122,42 @@ export function administrativePriceQuote(params: {
   return { status: "PRICED", amount, periodLabel: period.label };
 }
 
-export function monthKeysBetween(from: string, to: string) {
-  if (!/^\d{4}-\d{2}$/.test(from) || !/^\d{4}-\d{2}$/.test(to) || from > to) return [];
-  const result: string[] = [];
-  let year = Number(from.slice(0, 4));
-  let month = Number(from.slice(5, 7));
-  const endYear = Number(to.slice(0, 4));
-  const endMonth = Number(to.slice(5, 7));
-  while (year < endYear || (year === endYear && month <= endMonth)) {
-    result.push(`${year}-${String(month).padStart(2, "0")}`);
-    month += 1;
-    if (month === 13) {
-      month = 1;
-      year += 1;
-    }
-    if (result.length > 60) return [];
-  }
-  return result;
-}
-
-export function administrativeRangePrice(params: {
+export function administrativeMonthlyContributionPrice(params: {
   centerId: CenterId;
-  concept: AdministrativeConcept;
-  detail: string;
   paymentMethod: AdministrativePaymentMethod;
   from: string;
   to: string;
   residencyStatus: ResidencyStatus;
 }) {
-  const months = monthKeysBetween(params.from, params.to);
-  if (!months.length) return { status: "MISSING" as const, amount: null, quotes: [] };
-  const quotes = months.map((monthKey) => ({
-    monthKey,
-    quote: administrativePriceQuote({ ...params, monthKey }),
-  }));
-  if (quotes.some(({ quote }) => quote.status === "UNAVAILABLE")) {
-    return { status: "UNAVAILABLE" as const, amount: null, quotes };
+  const { from, to, ...pricing } = params;
+  const monthKey = /^\d{4}-(0[1-9]|1[0-2])$/;
+  if (!monthKey.test(from) || !monthKey.test(to) || from > to) {
+    return { status: "INVALID_PERIOD" as const };
   }
-  if (quotes.some(({ quote }) => quote.status !== "PRICED" || quote.amount == null)) {
-    return { status: "MISSING" as const, amount: null, quotes };
+  const startYear = Number(from.slice(0, 4));
+  const endYear = Number(to.slice(0, 4));
+  const startMonth = Number(from.slice(5, 7));
+  const endMonth = Number(to.slice(5, 7));
+  const monthCount = (endYear - startYear) * 12 + endMonth - startMonth + 1;
+  if (monthCount > 60) return { status: "INVALID_PERIOD" as const };
+
+  const segments: { rateMonth: string; months: number; monthlyAmount: number; subtotal: number }[] = [];
+  for (let year = startYear; year <= endYear; year += 1) {
+    const rateMonth = year === startYear ? from : `${String(year).padStart(4, "0")}-01`;
+    const { amount: monthlyAmount } = administrativePriceQuote({
+      ...pricing,
+      concept: "BONO_CONTRIBUCION",
+      detail: "CUOTA",
+      monthKey: rateMonth,
+    });
+    if (monthlyAmount === null) return { status: "MISSING_RATE" as const, rateMonth };
+
+    const firstMonth = year === startYear ? startMonth : 1;
+    const lastMonth = year === endYear ? endMonth : 12;
+    const months = lastMonth - firstMonth + 1;
+    segments.push({ rateMonth, months, monthlyAmount, subtotal: months * monthlyAmount });
   }
-  return {
-    status: "PRICED" as const,
-    amount: quotes.reduce((sum, { quote }) => sum + Number(quote.amount), 0),
-    quotes,
-  };
+
+  const amount = segments.reduce((sum, segment) => sum + segment.subtotal, 0);
+  return { status: "PRICED" as const, amount, segments };
 }

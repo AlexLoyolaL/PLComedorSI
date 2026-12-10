@@ -84,10 +84,21 @@ export function completeAddressFromPoint(current: MemberAddress, suggested: Memb
 }
 
 async function geoRefRequest<T>(url: URL, signal: AbortSignal): Promise<T> {
-  const response = await fetch(url, { signal, credentials: "omit", referrerPolicy: "no-referrer" });
+  let response: Response;
+  try {
+    response = await fetch(url, { signal, credentials: "omit", referrerPolicy: "no-referrer" });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new Error("No se pudo conectar con GeoRef. Podés volver a intentar o ubicar el domicilio manualmente en el mapa.");
+  }
   if (response.status === 429) throw new Error("GeoRef está recibiendo muchas consultas. Probá de nuevo en un momento.");
   if (!response.ok) throw new Error("No se pudo consultar GeoRef. Probá de nuevo en un momento.");
-  return response.json() as Promise<T>;
+  try {
+    return await response.json() as T;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new Error("GeoRef devolvió una respuesta inesperada.");
+  }
 }
 
 type ReverseLocation = {

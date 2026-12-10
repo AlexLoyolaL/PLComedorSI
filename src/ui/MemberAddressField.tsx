@@ -6,6 +6,7 @@ import type { AddressDraft, GeoPoint, GeoRefAddress } from "../lib/memberGeoref"
 import { loadMemberLocation } from "../lib/memberMap";
 
 const AddressPreviewMap = lazy(() => import("./AddressPreviewMap"));
+const GEOREF_TIMEOUT_MS = 9000;
 
 export function MemberAddressField({ draft, onChange, residency, disabled, savedDni }: {
   draft: AddressDraft;
@@ -45,9 +46,16 @@ export function MemberAddressField({ draft, onChange, residency, disabled, saved
     setSuggestion(null);
     setMessage("");
     setBusy(true);
+    const timeout = window.setTimeout(() => {
+      if (activeRequest.current !== request) return;
+      activeRequest.current = null;
+      request.abort();
+      setBusy(false);
+      setMessage("GeoRef no respondió a tiempo. Podés volver a intentar o ubicar el domicilio manualmente en el mapa.");
+    }, GEOREF_TIMEOUT_MS);
     try {
       const { locations, withoutPoint } = await findMemberAddress(draft.text, residency, request.signal);
-      if (request.signal.aborted) return;
+      if (activeRequest.current !== request) return;
       setMatches(locations);
       if (!locations.length) {
         setMessage(withoutPoint
@@ -55,8 +63,9 @@ export function MemberAddressField({ draft, onChange, residency, disabled, saved
           : "GeoRef no encontró esa dirección. Revisá la calle, la altura y la localidad.");
       }
     } catch (error) {
-      if (!request.signal.aborted) setMessage(error instanceof Error ? error.message : "No se pudo consultar GeoRef.");
+      if (activeRequest.current === request) setMessage(error instanceof Error ? error.message : "No se pudo consultar GeoRef.");
     } finally {
+      window.clearTimeout(timeout);
       if (activeRequest.current === request) {
         activeRequest.current = null;
         setBusy(false);
@@ -92,7 +101,7 @@ export function MemberAddressField({ draft, onChange, residency, disabled, saved
     const current = draft.location?.address ?? parseMemberAddress(draft.text);
     const nextDraft: AddressDraft = { text: draft.text, location: { source: "MANUAL", point, address: current } };
     onChange({ ...nextDraft, resolving: true });
-    const timeout = window.setTimeout(() => request.abort(), 9000);
+    const timeout = window.setTimeout(() => request.abort(), GEOREF_TIMEOUT_MS);
     try {
       const address = await findAddressAtPoint(point, request.signal);
       if (activeRequest.current !== request) return;
@@ -150,6 +159,11 @@ export function MemberAddressField({ draft, onChange, residency, disabled, saved
         </button>
         <button type="button" className="button outline" aria-expanded={manual}
           disabled={disabled} onClick={() => {
+            if (busy) {
+              activeRequest.current?.abort();
+              activeRequest.current = null;
+              setBusy(false);
+            }
             setManualError("");
             setManual(!manual);
           }}>
