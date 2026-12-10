@@ -12,6 +12,8 @@ import AuditoriaRendicionPage from "./pages/AuditoriaRendicion";
 import ListadoQRPage from "./pages/ListadoQR";
 import SociosPage from "./pages/Socios";
 import Cobros from "./pages/Cobros";
+import CobrosRendicion from "./pages/CobrosRendicion";
+import type { CenterId } from "./lib/centers";
 
 const MapaSocios = lazy(() => import("./pages/MapaSocios"));
 
@@ -28,8 +30,10 @@ function readTheme(): Theme {
 }
 
 export default function App() {
-  const { user, role, loading, logout } = useAuth();
+  const { user, role, allowedCenters, loading, logout } = useAuth();
   const [tab, setTab] = useState<Tab>("caja");
+  const [rendicionType, setRendicionType] = useState<"comedor" | "cuotas">("comedor");
+  const [selectedCenter, setSelectedCenter] = useState<CenterId>();
   const [mapMemberDni, setMapMemberDni] = useState<string>();
   const [theme, setTheme] = useState<Theme>(readTheme);
 
@@ -109,6 +113,8 @@ export default function App() {
 
   // COBROS ADMINISTRATIVOS: circuito separado de la Caja del comedor.
   const canSeeCobros = isRoot || isAdmin || isAdministrativo || isVisor || isCobrador;
+  const canOperateCobros = isRoot || isAdmin || isAdministrativo || isCobrador;
+  const cobrosCenter = selectedCenter && allowedCenters.includes(selectedCenter) ? selectedCenter : allowedCenters[0];
   
   // 2. COCINA: Root, Admin, Cajeros, Cocina y Visores (Gabinete NO)
   const canSeeCocina = isRoot || isAdmin || isAdministrativo || isCocina || isVisor;
@@ -123,7 +129,13 @@ export default function App() {
   const canSeeAdminViandas = isRoot || isAdmin;
   
   // 6. RENDICIÓN: Root, Admin, Cajeros y Visores (Gabinete NO)
-  const canSeeRendicion = isRoot || isAdmin || isAdministrativo || isVisor;
+  const canSeeComedorRendicion = isRoot || isAdmin || isAdministrativo || isVisor;
+  const showCuotasRendicion = !canSeeComedorRendicion || rendicionType === "cuotas";
+
+  function openCuotasRendicion() {
+    setRendicionType("cuotas");
+    setTab("rendicion");
+  }
 
   return (
     <div style={{ minHeight: "100%" }}>
@@ -174,9 +186,9 @@ export default function App() {
           </button>
         )}
 
-        {canSeeRendicion && (
+        {(canSeeComedorRendicion || canSeeCobros) && (
           <button className={`tab ${tab === "rendicion" ? "active" : ""}`} onClick={() => setTab("rendicion")}>
-            Rendición
+            Rendiciones
           </button>
         )}
         {(isRoot || isAdmin || isVisor) && (
@@ -228,12 +240,28 @@ export default function App() {
 
       <div style={{ padding: 16 }}>
         {tab === "caja" && canSeeCaja && <Caja />}
-        {tab === "cobros" && canSeeCobros && <Cobros />}
+        {tab === "cobros" && canSeeCobros && cobrosCenter && (
+          <Cobros centerId={cobrosCenter} canWrite={canOperateCobros}
+            onChangeCenter={setSelectedCenter} onOpenRendicion={openCuotasRendicion} />
+        )}
         {tab === "cocina" && canSeeCocina && <Cocina />}
         {tab === "super" && canSeeSuper && <Supervisor />}
         {tab === "gabinete" && canSeeGabinete && <Gabinete />}
         {tab === "admin" && canSeeAdminViandas && <AdminViandasPage />}
-        {tab === "rendicion" && canSeeRendicion && <RendicionPage />}
+        {tab === "rendicion" && (canSeeComedorRendicion || canSeeCobros) && (
+          <div className="cobros-page">
+            <nav className="cobros-view-tabs" aria-label="Tipos de rendición">
+              {canSeeComedorRendicion && <button type="button" className={showCuotasRendicion ? "" : "active"}
+                aria-pressed={!showCuotasRendicion} onClick={() => setRendicionType("comedor")}>Comedor</button>}
+              {canSeeCobros && <button type="button" className={showCuotasRendicion ? "active" : ""}
+                aria-pressed={showCuotasRendicion} onClick={() => setRendicionType("cuotas")}>Cuotas y Servicios</button>}
+            </nav>
+            {!showCuotasRendicion && canSeeComedorRendicion && <RendicionPage />}
+            {showCuotasRendicion && canSeeCobros && cobrosCenter && (
+              <CobrosRendicion centerId={cobrosCenter} canClose={canOperateCobros} onChangeCenter={setSelectedCenter} />
+            )}
+          </div>
+        )}
         {tab === "adminRoles" && isRoot && <AdminRolesPage />}
         {tab === "auditoria" && (isRoot || isAdmin || isVisor) && <AuditoriaRendicionPage />}
         {tab === "listadoQR" && isRoot && <ListadoQRPage />}

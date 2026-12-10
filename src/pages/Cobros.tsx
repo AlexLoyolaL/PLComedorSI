@@ -44,7 +44,6 @@ import {
 import type { CenterId } from "../lib/centers";
 import { residencyLabel } from "../lib/members";
 import type { ResidencyStatus } from "../lib/members";
-import CobrosRendicion from "./CobrosRendicion";
 import { listenAdministrativeClosure } from "../lib/administrativeClosures";
 import type { AdministrativeClosure } from "../lib/administrativeClosures";
 
@@ -283,9 +282,13 @@ function requiredAmount(value: string, label: string) {
   return amount;
 }
 
-export default function Cobros() {
-  const { user, role, allowedCenters } = useAuth();
-  const canWrite = role === "root" || role === "administrador" || role === "administrativo" || role === "cobrador";
+export default function Cobros({ centerId, canWrite, onChangeCenter, onOpenRendicion }: {
+  centerId: CenterId;
+  canWrite: boolean;
+  onChangeCenter: (centerId: CenterId) => void;
+  onOpenRendicion: () => void;
+}) {
+  const { user, allowedCenters } = useAuth();
   const actor = useMemo(() => ({
     uid: user?.uid ?? "",
     email: user?.email ?? "",
@@ -293,8 +296,6 @@ export default function Cobros() {
   }), [user]);
 
   const [search, setSearch] = useState("");
-  const [centerId, setCenterId] = useState<CenterId>(allowedCenters[0] ?? "PUERTO_LIBRE");
-  const [activeView, setActiveView] = useState<"COBRAR" | "RENDICION">("COBRAR");
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [candidates, setCandidates] = useState<MemberOption[]>([]);
@@ -307,10 +308,6 @@ export default function Cobros() {
   const [todayClosure, setTodayClosure] = useState<AdministrativeClosure | null>(null);
 
   const availableConcepts = CENTER_CONCEPTS[centerId];
-
-  useEffect(() => {
-    if (!allowedCenters.includes(centerId) && allowedCenters[0]) setCenterId(allowedCenters[0]);
-  }, [allowedCenters, centerId]);
 
   useEffect(() => {
     setForm(blankForm());
@@ -697,17 +694,15 @@ export default function Cobros() {
     <div className="cobros-heading">
       <div><h1>Cuotas y Servicios</h1><p>Registro y rendición de cuotas y servicios por sede.</p></div>
       <div className="cobros-center-control">
-        <label><span>Sede activa</span>{allowedCenters.length > 1 ? <select className="input" value={centerId} disabled={searching || saving} onChange={(event) => setCenterId(event.target.value as CenterId)}>{allowedCenters.map((item) => <option key={item} value={item}>{CENTER_LABELS[item]}</option>)}</select> : <strong>{CENTER_LABELS[centerId]}</strong>}</label>
+        <label><span>Sede activa</span>{allowedCenters.length > 1 ? <select className="input" value={centerId} disabled={searching || saving} onChange={(event) => onChangeCenter(event.target.value as CenterId)}>{allowedCenters.map((item) => <option key={item} value={item}>{CENTER_LABELS[item]}</option>)}</select> : <strong>{CENTER_LABELS[centerId]}</strong>}</label>
         {!canWrite && <span className="badge">Solo consulta</span>}
       </div>
     </div>
 
-    <div className="cobros-view-tabs">
-      <button className={activeView === "COBRAR" ? "active" : ""} onClick={() => setActiveView("COBRAR")}>Registrar cuotas y servicios</button>
-      <button className={activeView === "RENDICION" ? "active" : ""} onClick={() => setActiveView("RENDICION")}>Rendición</button>
-    </div>
+    <div><button type="button" className="button outline" onClick={onOpenRendicion} disabled={saving}>Rendición de Cuotas y Servicios</button></div>
 
-    {activeView === "COBRAR" ? <>{todayClosure && <div className="socios-message info">La rendición de hoy ya fue cerrada para {CENTER_LABELS[centerId]}. Los registros y anulaciones quedaron bloqueados.</div>}<div className="cobros-summary">
+    {todayClosure && <div className="socios-message info">La rendición de hoy ya fue cerrada para {CENTER_LABELS[centerId]}. Los registros y anulaciones quedaron bloqueados.</div>}
+    <div className="cobros-summary">
       <div className="socios-stat"><span>Comprobantes de hoy</span><strong>{activeToday.length}</strong></div>
       <div className="socios-stat ok"><span>Total cobrado</span><strong>{money(totals.total)}</strong></div>
       <div className="socios-stat"><span>Efectivo</span><strong>{money(totals.cash)}</strong></div>
@@ -823,7 +818,7 @@ export default function Cobros() {
         {selectedMember && <PaymentTable title={`Historial de ${memberName(selectedMember)}`} payments={memberPayments} empty="El socio no tiene pagos registrados en esta sede." canVoid={canWrite && !todayClosure} onVoid={voidPayment} />}
         <PaymentTable title={`Movimientos de hoy · ${administrativeTodayKey()}`} payments={todayPayments} empty="Todavía no se registraron cuotas ni servicios hoy." canVoid={canWrite && !todayClosure} onVoid={voidPayment} />
       </div>
-    </div></> : <CobrosRendicion centerId={centerId} canClose={canWrite} />}
+    </div>
   </div>;
 }
 

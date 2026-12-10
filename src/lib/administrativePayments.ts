@@ -200,15 +200,18 @@ export function listenAdministrativePayments(params: {
   centerId: CenterId;
   dateKey: string;
   setter: (payments: AdministrativePayment[]) => void;
+  onError?: (error: Error) => void;
+  requireConfirmed?: boolean;
 }) {
   const paymentsQuery = query(
     collection(db, "administrative_payments"),
     where("centerId", "==", params.centerId),
     where("dateKey", "==", params.dateKey),
   );
-  return onSnapshot(paymentsQuery, (snapshot) => {
+  return onSnapshot(paymentsQuery, { includeMetadataChanges: Boolean(params.requireConfirmed) }, (snapshot) => {
+    if (params.requireConfirmed && (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites)) return;
     params.setter(snapshot.docs.map((item) => mapPayment(item.id, item.data())).sort(newestFirst));
-  });
+  }, params.onError);
 }
 
 export function listenMemberAdministrativePayments(
