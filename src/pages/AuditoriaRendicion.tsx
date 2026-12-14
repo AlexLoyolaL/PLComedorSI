@@ -5,6 +5,7 @@ import { Card } from "../ui/Card";
 import RequireRole from "../components/RequireRole";
 import type { DifferentialMealSummary } from "../lib/mealPricing";
 import type { SalesOutsideSanIsidro } from "../lib/sales";
+import AuditoriaCuotas from "./AuditoriaCuotas";
 
 // Definición de tipos para la fila de auditoría
 type AuditoriaRow = {
@@ -30,9 +31,16 @@ type AuditoriaRow = {
 };
 
 export default function AuditoriaRendicionPage() {
+  const [section, setSection] = useState<"comedor" | "cuotas">("comedor");
   return (
     <RequireRole allowAny={["root", "administrador", "visor"]}>
-      <AuditoriaInner />
+      <div className="cobros-page">
+        <nav className="cobros-view-tabs" aria-label="Circuitos de auditoría">
+          <button type="button" className={section === "comedor" ? "active" : ""} aria-pressed={section === "comedor"} onClick={() => setSection("comedor")}>Comedor</button>
+          <button type="button" className={section === "cuotas" ? "active" : ""} aria-pressed={section === "cuotas"} onClick={() => setSection("cuotas")}>Cuotas y Servicios</button>
+        </nav>
+        {section === "comedor" ? <AuditoriaInner /> : <AuditoriaCuotas />}
+      </div>
     </RequireRole>
   );
 }

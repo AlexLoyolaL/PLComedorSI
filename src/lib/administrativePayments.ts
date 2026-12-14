@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDocsFromServer,
   onSnapshot,
   query,
   runTransaction,
@@ -167,10 +168,27 @@ export function administrativePaymentConcepts(payment: AdministrativePayment) {
     : administrativeConceptLabel(item.concept)).join(" + ");
 }
 
+export function administrativeQuotaConflict(payments: AdministrativePayment[], from: string, to: string) {
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/;
+  if (!month.test(from) || !month.test(to) || from > to) return null;
+  let conflict: { from: string; to: string } | null = null;
+  for (const payment of payments) {
+    if (payment.status === "VOID") continue;
+    for (const item of payment.items) {
+      if (item.concept !== "BONO_CONTRIBUCION" || item.detail !== "CUOTA") continue;
+      const start = item.periodStart?.slice(0, 7) ?? "";
+      const end = item.periodEnd?.slice(0, 7) ?? "";
+      if (month.test(start) && month.test(end) && start <= end && start <= to && end >= from
+        && (!conflict || end > conflict.to)) conflict = { from: start, to: end };
+    }
+  }
+  return conflict ? `El socio ya tiene cuota abonada hasta ${administrativeMonthLabel(conflict.to)} (desde ${administrativeMonthLabel(conflict.from)}). Elegí un período sin meses abonados.` : null;
+}
+
 export async function createAdministrativePayment(input: NewAdministrativePayment) {
   const paymentRef = doc(collection(db, "administrative_payments"));
   const dateKey = administrativeTodayKey();
-  await setDoc(paymentRef, {
+  const payment = {
     ...input,
     conceptKeys: input.items.map((item) => item.concept),
     dateKey,
@@ -178,7 +196,27 @@ export async function createAdministrativePayment(input: NewAdministrativePaymen
     createdAt: serverTimestamp(),
     status: "ACTIVE",
     source: "APP",
-  });
+  };
+  const contribution = input.items.some((item) => item.concept === "BONO_CONTRIBUCION");
+  if (contribution) {
+    const guard = doc(db, "administrative_quota_guards", input.centerId, "members", input.member.dni);
+    await runTransaction(db, async (transaction) => {
+      // A concurrent contribution changes this document and forces a fresh history check.
+      await transaction.get(guard);
+      const quota = input.items.find((item) => item.concept === "BONO_CONTRIBUCION" && item.detail === "CUOTA");
+      if (quota) {
+        const from = quota.periodStart?.slice(0, 7) ?? "";
+        const to = quota.periodEnd?.slice(0, 7) ?? "";
+        const snapshot = await getDocsFromServer(memberPaymentsQuery(input.member.dni, input.centerId));
+        const conflict = administrativeQuotaConflict(snapshot.docs.map((item) => mapPayment(item.id, item.data())), from, to);
+        if (conflict) throw new Error(conflict);
+      }
+      transaction.set(paymentRef, payment);
+      transaction.set(guard, { latestPaymentId: paymentRef.id });
+    });
+  } else {
+    await setDoc(paymentRef, payment);
+  }
   return paymentRef.id;
 }
 
@@ -214,17 +252,20 @@ export function listenAdministrativePayments(params: {
   }, params.onError);
 }
 
+function memberPaymentsQuery(dni: string, centerId: CenterId) {
+  return query(
+    collection(db, "administrative_payments"),
+    where("member.dni", "==", dni),
+    where("centerId", "==", centerId),
+  );
+}
+
 export function listenMemberAdministrativePayments(
   dni: string,
   centerId: CenterId,
   setter: (payments: AdministrativePayment[]) => void,
 ) {
-  const paymentsQuery = query(
-    collection(db, "administrative_payments"),
-    where("member.dni", "==", dni),
-    where("centerId", "==", centerId),
-  );
-  return onSnapshot(paymentsQuery, (snapshot) => {
+  return onSnapshot(memberPaymentsQuery(dni, centerId), (snapshot) => {
     setter(snapshot.docs.map((item) => mapPayment(item.id, item.data())).sort(newestFirst));
   });
 }

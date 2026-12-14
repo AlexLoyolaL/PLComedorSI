@@ -16,6 +16,7 @@ import {
   administrativeContributionTypeLabel,
   administrativeItemPeriod,
   administrativeMonthLabel,
+  administrativeQuotaConflict,
   administrativeTodayKey,
   createAdministrativePayment,
   listenAdministrativePayments,
@@ -62,10 +63,9 @@ type FormState = {
   contributionAmounts: Record<Exclude<ContributionType, "CUOTA">, string>;
   contributionStart: string;
   contributionEnd: string;
-  lockerAmount: string;
+  lockerAmount: string | null;
   lockerNumber: string;
   lockerStart: string;
-  lockerEnd: string;
   guestAmount: string;
   guestName: string;
   guestDni: string;
@@ -116,10 +116,9 @@ function blankForm(): FormState {
     contributionAmounts: { INSCRIPCION: "", REINCORPORACION: "" },
     contributionStart: currentMonth,
     contributionEnd: currentMonth,
-    lockerAmount: "",
+    lockerAmount: null,
     lockerNumber: "",
     lockerStart: currentMonth,
-    lockerEnd: addMonths(currentMonth, 3),
     guestAmount: "",
     guestName: "",
     guestDni: "",
@@ -254,7 +253,6 @@ function applyCatalogPrices(
   const currentMonth = administrativeTodayKey().slice(0, 7);
   const contributionRegistration = quote("BONO_CONTRIBUCION", "INSCRIPCION", currentMonth);
   const contributionReinstatement = quote("BONO_CONTRIBUCION", "REINCORPORACION", currentMonth);
-  const locker = quote("LOCKER", "ALQUILER", form.lockerStart || currentMonth);
   const guest = quote("INVITADO", "INGRESO", form.guestVisitDate.slice(0, 7) || currentMonth);
   const registration = quote("INSCRIPCION_ACTIVIDADES", "INSCRIPCION", currentMonth);
   const activityOne = quote("ACTIVIDAD_1_SEMANAL", "ACTIVIDAD", form.activityPeriod || currentMonth);
@@ -267,7 +265,6 @@ function applyCatalogPrices(
       INSCRIPCION: quoteAmount(contributionRegistration, form.contributionAmounts.INSCRIPCION),
       REINCORPORACION: quoteAmount(contributionReinstatement, form.contributionAmounts.REINCORPORACION),
     },
-    lockerAmount: quoteAmount(locker, form.lockerAmount),
     guestAmount: quoteAmount(guest, form.guestAmount),
     poolAmount: quoteAmount(pool, form.poolAmount),
     activityRegistrationAmount: quoteAmount(registration, form.activityRegistrationAmount),
@@ -348,17 +345,22 @@ export default function Cobros({ centerId, canWrite, onChangeCenter, onOpenRendi
     residencyStatus: pricingResidency,
   });
   const contributionQuotaAmount = contributionQuota.status === "PRICED" ? contributionQuota.amount : null;
-  const contributionQuotaError = contributionQuota.status === "INVALID_PERIOD"
+  const quotaConflict = administrativeQuotaConflict(memberPayments, form.contributionStart, form.contributionEnd);
+  const contributionQuotaError = quotaConflict ?? (contributionQuota.status === "INVALID_PERIOD"
     ? "Elegí un período de hasta 60 meses, con Desde anterior o igual a Hasta."
     : contributionQuota.status === "MISSING_RATE"
       ? `No hay un arancel de cuota cargado para ${administrativeMonthLabel(contributionQuota.rateMonth)}.`
-      : "";
+      : "");
   const invalidContributionQuota = form.enabled.BONO_CONTRIBUCION && form.contributionTypes.CUOTA && Boolean(contributionQuotaError);
+  const lockerEnd = form.lockerStart ? addMonths(form.lockerStart, 3) : "";
+  const lockerAmount = form.lockerAmount ?? quoteAmount(administrativePriceQuote({
+    centerId, concept: "LOCKER", detail: "ALQUILER", monthKey: form.lockerStart,
+    paymentMethod: form.paymentMethod, residencyStatus: pricingResidency,
+  }), "");
   const pricingTrigger = [
     ...Object.entries(form.enabled).map(([concept, enabled]) => `${concept}:${enabled}`),
     ...Object.entries(form.contributionTypes).map(([type, enabled]) => `${type}:${enabled}`),
     form.paymentMethod,
-    form.lockerStart,
     form.guestVisitDate,
     form.poolSeason,
     form.poolSeasonType,
@@ -372,7 +374,6 @@ export default function Cobros({ centerId, canWrite, onChangeCenter, onOpenRendi
       const priced = applyCatalogPrices(current, centerId, current.paymentMethod, pricingResidency);
       const unchanged = priced.contributionAmounts.INSCRIPCION === current.contributionAmounts.INSCRIPCION
         && priced.contributionAmounts.REINCORPORACION === current.contributionAmounts.REINCORPORACION
-        && priced.lockerAmount === current.lockerAmount
         && priced.guestAmount === current.guestAmount
         && priced.poolAmount === current.poolAmount
         && priced.activityRegistrationAmount === current.activityRegistrationAmount
@@ -396,13 +397,13 @@ export default function Cobros({ centerId, canWrite, onChangeCenter, onOpenRendi
         return sum + amount;
       }, 0)
       : 0)
-    + (form.enabled.LOCKER ? numericAmount(form.lockerAmount) : 0)
+    + (form.enabled.LOCKER ? numericAmount(lockerAmount) : 0)
     + (form.enabled.INVITADO ? numericAmount(form.guestAmount) : 0)
     + (form.enabled.PILETA ? numericAmount(form.poolAmount) : 0)
     + (form.enabled.INSCRIPCION_ACTIVIDADES ? numericAmount(form.activityRegistrationAmount) : 0)
     + (form.enabled.ACTIVIDAD_1_SEMANAL ? numericAmount(form.activityOneAmount) : 0)
     + (form.enabled.ACTIVIDAD_2_SEMANAL ? numericAmount(form.activityTwoAmount) : 0)
-  ), [form, contributionQuotaAmount]);
+  ), [form, contributionQuotaAmount, lockerAmount]);
   const guestUnavailable = administrativePriceQuote({
     centerId,
     concept: "INVITADO",
@@ -413,6 +414,7 @@ export default function Cobros({ centerId, canWrite, onChangeCenter, onOpenRendi
   }).status === "UNAVAILABLE";
 
   function selectMember(member: MemberOption) {
+    setMemberPayments([]);
     setSelectedMember(member);
     setCandidates([]);
     setSearchError("");
@@ -504,6 +506,7 @@ export default function Cobros({ centerId, canWrite, onChangeCenter, onOpenRendi
     }
 
     if (form.enabled.BONO_CONTRIBUCION) {
+      if (invalidContributionQuota) throw new Error(contributionQuotaError);
       const availableContributionTypes = centerId === "PUERTO_LIBRE" ? CONTRIBUTION_TYPES : (["CUOTA"] as ContributionType[]);
       const selectedContributionTypes = availableContributionTypes.filter((type) => form.contributionTypes[type]);
       if (!selectedContributionTypes.length) {
@@ -530,20 +533,20 @@ export default function Cobros({ centerId, canWrite, onChangeCenter, onOpenRendi
     }
 
     if (form.enabled.LOCKER) {
-      if (!form.lockerNumber.trim() || !form.lockerStart || !form.lockerEnd) {
-        throw new Error("Indicá el número de locker y su período de alquiler.");
+      if (!form.lockerNumber.trim() || !form.lockerStart) {
+        throw new Error("Indicá el número de locker y el mes de inicio del cuatrimestre.");
       }
       const lockerStart = monthlyPeriod(form.lockerStart);
-      const lockerEnd = monthlyPeriod(form.lockerEnd);
-      if (!lockerStart || !lockerEnd || form.lockerStart > form.lockerEnd) {
-        throw new Error("El período del locker debe tener meses válidos y Desde no puede ser posterior a Hasta.");
+      const lockerEndPeriod = monthlyPeriod(lockerEnd);
+      if (!lockerStart || !lockerEndPeriod) {
+        throw new Error("Indicá un mes de inicio válido para el locker.");
       }
       items.push({
         concept: "LOCKER",
-        amount: requiredAmount(form.lockerAmount, "locker"),
+        amount: requiredAmount(lockerAmount, "locker"),
         detail: "ALQUILER",
         periodStart: lockerStart.start,
-        periodEnd: lockerEnd.end,
+        periodEnd: lockerEndPeriod.end,
         lockerNumber: form.lockerNumber.trim(),
         guest: null,
         pool: null,
@@ -694,7 +697,7 @@ export default function Cobros({ centerId, canWrite, onChangeCenter, onOpenRendi
     <div className="cobros-heading">
       <div><h1>Cuotas y Servicios</h1><p>Registro y rendición de cuotas y servicios por sede.</p></div>
       <div className="cobros-center-control">
-        <label><span>Sede activa</span>{allowedCenters.length > 1 ? <select className="input" value={centerId} disabled={searching || saving} onChange={(event) => onChangeCenter(event.target.value as CenterId)}>{allowedCenters.map((item) => <option key={item} value={item}>{CENTER_LABELS[item]}</option>)}</select> : <strong>{CENTER_LABELS[centerId]}</strong>}</label>
+        <label className="cobros-active-center"><span>Sede activa</span>{allowedCenters.length > 1 ? <select className="input" value={centerId} disabled={searching || saving} onChange={(event) => onChangeCenter(event.target.value as CenterId)}>{allowedCenters.map((item) => <option key={item} value={item}>{CENTER_LABELS[item]}</option>)}</select> : <strong>{CENTER_LABELS[centerId]}</strong>}</label>
         {!canWrite && <span className="badge">Solo consulta</span>}
       </div>
     </div>
@@ -756,19 +759,25 @@ export default function Cobros({ centerId, canWrite, onChangeCenter, onOpenRendi
                   <span>Importe de la cuota</span>
                   <input className="input" readOnly value={contributionQuotaAmount === null ? "" : money(contributionQuotaAmount)} />
                 </label>
-                {contributionQuota.status === "PRICED" ? <div className="cobros-rate-note">
+                {contributionQuotaError && <div className="socios-message error" role="alert">{contributionQuotaError}</div>}
+                {contributionQuota.status === "PRICED" && !quotaConflict && <div className="cobros-rate-note">
                   {contributionQuota.segments.map(({ rateMonth, months, monthlyAmount, subtotal }) => <div key={rateMonth}>
                     {months === 1 ? "1 mes" : `${months} meses`} × {money(monthlyAmount)} ({administrativeMonthLabel(rateMonth)}) = {money(subtotal)}
                   </div>)}
-                </div> : <div className="socios-message error">{contributionQuotaError}</div>}
+                </div>}
               </>}
               {form.contributionTypes.INSCRIPCION && centerId === "PUERTO_LIBRE" && <label><span>Inscripción - importe</span><input type="number" min="0" step="0.01" className="input" value={form.contributionAmounts.INSCRIPCION} onChange={(event) => setForm((current) => ({ ...current, contributionAmounts: { ...current.contributionAmounts, INSCRIPCION: event.target.value } }))} /></label>}
               {form.contributionTypes.REINCORPORACION && centerId === "PUERTO_LIBRE" && <label><span>Reincorporación - importe</span><input type="number" min="0" step="0.01" className="input" value={form.contributionAmounts.REINCORPORACION} onChange={(event) => setForm((current) => ({ ...current, contributionAmounts: { ...current.contributionAmounts, REINCORPORACION: event.target.value } }))} /></label>}
             </section>}
 
             {form.enabled.LOCKER && <section className="cobros-concept-panel">
-              <h3>Locker</h3>
-              <div className="cobros-two-cols"><label><span>Número de locker</span><input className="input" value={form.lockerNumber} onChange={(event) => setForm({ ...form, lockerNumber: event.target.value })} placeholder="Ej. 173" /></label><label><span>Importe</span><input type="number" min="0" step="0.01" className="input" value={form.lockerAmount} onChange={(event) => setForm({ ...form, lockerAmount: event.target.value })} /></label><label><span>Desde (mes/año)</span><input type="month" className="input" value={form.lockerStart} onChange={(event) => setForm({ ...form, lockerStart: event.target.value })} /></label><label><span>Hasta (mes/año)</span><input type="month" className="input" value={form.lockerEnd} onChange={(event) => setForm({ ...form, lockerEnd: event.target.value })} /></label></div>
+              <h3>Locker · Cuatrimestre</h3>
+              <div className="cobros-two-cols">
+                <label><span>Número de locker</span><input className="input" value={form.lockerNumber} onChange={(event) => setForm({ ...form, lockerNumber: event.target.value })} placeholder="Ej. 173" /></label>
+                <label><span>Importe del cuatrimestre</span><input type="number" min="0" step="0.01" className="input" value={lockerAmount} onChange={(event) => setForm({ ...form, lockerAmount: event.target.value })} /></label>
+                <label><span>Desde (mes/año)</span><input type="month" className="input" value={form.lockerStart} onChange={(event) => setForm({ ...form, lockerStart: event.target.value })} /></label>
+                <label><span>Hasta (mes/año)</span><input className="input" readOnly value={lockerEnd ? administrativeMonthLabel(lockerEnd) : ""} /></label>
+              </div>
             </section>}
 
             {form.enabled.INVITADO && <section className="cobros-concept-panel">

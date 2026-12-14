@@ -14,6 +14,7 @@ import {
 } from "../lib/sales";
 import type { PaymentMethod } from "../lib/sales";
 import { Card } from "../ui/Card";
+import CajaMenuDelDia from "../ui/CajaMenuDelDia";
 import { doc, onSnapshot, collection, query, orderBy, where, getDoc } from "firebase/firestore";
 import { db } from "../firebase";
 import { getFunctions, httpsCallable } from "firebase/functions";
@@ -749,6 +750,7 @@ export default function Caja() {
 
             {!isOnline && ( <div style={{ background: 'var(--danger-bg)', color: 'var(--danger)', padding: '12px', borderRadius: '8px', fontWeight: 700, textAlign: 'center' }}>⚠️ ATENCIÓN: No hay internet. Las ventas se guardan localmente. <br/> NO CIERRE LA PESTAÑA.</div> )}
 
+            <CajaMenuDelDia key={todayKey()} day={todayKey()} />
             <Card title="1) Escanear carnet">
               <div style={{ display: "grid", gap: 8 }}>
                 <input ref={socioRef} className="input" disabled={isLoading} placeholder="Posicioná el cursor aquí y escaneá el QR del socio" value={memberInput} onChange={(e) => { const v = e.target.value; setMemberInput(v); if (hasEnter(v)) { const clean = v.replace(/[\r\n]+/g, " ").trim(); setMemberInput(clean); handleSocioEnter(clean); } }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === "NumpadEnter") { e.preventDefault(); handleSocioEnter(memberInput); } }} />

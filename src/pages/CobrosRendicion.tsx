@@ -7,7 +7,7 @@ import {
   listenAdministrativeClosure,
 } from "../lib/administrativeClosures";
 import type { AdministrativeClosure, AdministrativeClosureDraft } from "../lib/administrativeClosures";
-import { administrativeClosureConceptLabel, administrativeClosureMoney as money, buildAdministrativeClosurePdf } from "../lib/administrativeClosurePdf";
+import { administrativeClosureConceptLabel, administrativeClosureMoney as money, buildAdministrativeClosurePdf, downloadAdministrativeClosurePdf } from "../lib/administrativeClosurePdf";
 import { CENTER_LABELS } from "../lib/centers";
 import type { CenterId } from "../lib/centers";
 import { useAuth } from "../state/AuthContext";
@@ -34,8 +34,8 @@ export default function CobrosRendicion({ centerId, canClose, onChangeCenter }: 
   const [paymentsResult, setPaymentsResult] = useState<{ id: string; payments: AdministrativePayment[] }>();
   const [closureResult, setClosureResult] = useState<{ id: string; closure: AdministrativeClosure | null }>();
   const [loadError, setLoadError] = useState<{ id: string; text: string }>();
-  const [countedCash, setCountedCash] = useState("");
-  const [countedVirtual, setCountedVirtual] = useState("");
+  const [countedCash, setCountedCash] = useState("0");
+  const [countedVirtual, setCountedVirtual] = useState("0");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -65,8 +65,8 @@ export default function CobrosRendicion({ centerId, canClose, onChangeCenter }: 
   }, [centerId, dateKey, closureId]);
 
   useEffect(() => {
-    setCountedCash("");
-    setCountedVirtual("");
+    setCountedCash("0");
+    setCountedVirtual("0");
     setNotes("");
     setMessage("");
   }, [centerId, dateKey]);
@@ -139,17 +139,7 @@ export default function CobrosRendicion({ centerId, canClose, onChangeCenter }: 
 
   function downloadPdf(closure: AdministrativeClosure) {
     try {
-      const pdf = closure.pdf
-        ? Uint8Array.from(closure.pdf.toUint8Array()).buffer
-        : buildAdministrativeClosurePdf(closure);
-      const url = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `rendicion-cuotas-y-servicios-${closure.centerId.toLowerCase().replace(/_/g, "-")}-${closure.dateKey}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadAdministrativeClosurePdf(closure);
     } catch {
       setMessage("No se pudo descargar el PDF. Volvé a intentar.");
     }
@@ -161,11 +151,11 @@ export default function CobrosRendicion({ centerId, canClose, onChangeCenter }: 
   return <div className="cobros-rendicion">
     <div className="cobros-rendicion-toolbar">
       <label><span>Fecha de rendición</span><input type="date" className="input" value={dateKey} disabled={saving} onChange={(event) => setDateKey(event.target.value)} /></label>
-      {allowedCenters.length > 1 ? <label><span>Sede</span>
+      <label className="cobros-active-center"><span>Sede activa</span>{allowedCenters.length > 1 ? (
         <select value={centerId} className="input" disabled={saving} onChange={(event) => onChangeCenter(event.target.value as CenterId)}>
           {allowedCenters.map((item) => <option key={item} value={item}>{CENTER_LABELS[item]}</option>)}
         </select>
-      </label> : <div className="badge">{CENTER_LABELS[centerId]}</div>}
+      ) : <strong>{CENTER_LABELS[centerId]}</strong>}</label>
     </div>
 
     {loadErrorMessage && <div className="socios-message error" role="alert">{loadErrorMessage}</div>}
@@ -207,8 +197,8 @@ export default function CobrosRendicion({ centerId, canClose, onChangeCenter }: 
     </Card> : canClose && <Card title="Cerrar rendición">
       <div className="cobros-rendicion-form">
         <div className="cobros-two-cols">
-          <label><span>Efectivo contado</span><input type="number" min="0" step="0.01" className="input" value={countedCash} placeholder={String(expected.cash)} onChange={(event) => setCountedCash(event.target.value)} /></label>
-          <label><span>Pago virtual contabilizado</span><input type="number" min="0" step="0.01" className="input" value={countedVirtual} placeholder={String(expected.virtual)} onChange={(event) => setCountedVirtual(event.target.value)} /></label>
+          <label><span>Efectivo contado</span><input type="number" min="0" step="0.01" className="input" value={countedCash} onChange={(event) => setCountedCash(event.target.value)} /></label>
+          <label><span>Pago virtual contabilizado</span><input type="number" min="0" step="0.01" className="input" value={countedVirtual} onChange={(event) => setCountedVirtual(event.target.value)} /></label>
         </div>
         <div className="cobros-differences"><span>Diferencia efectivo: <strong>{money(difference.cash)}</strong></span><span>Diferencia virtual: <strong>{money(difference.virtual)}</strong></span><span>Diferencia total: <strong>{money(difference.total)}</strong></span></div>
         <label><span>Observaciones</span><textarea rows={3} maxLength={4000} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>

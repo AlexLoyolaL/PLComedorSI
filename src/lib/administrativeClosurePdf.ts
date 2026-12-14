@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import { administrativeContributionTypeLabel } from "./administrativePayments";
-import type { AdministrativeClosureDraft } from "./administrativeClosures";
+import type { AdministrativeClosure, AdministrativeClosureDraft } from "./administrativeClosures";
 import { CENTER_CONCEPTS, CENTER_LABELS, centerConceptLabel } from "./centers";
 import type { CenterId } from "./centers";
 
@@ -18,6 +18,21 @@ export function administrativeClosureConceptLabel(centerId: CenterId, key: strin
   if (!concept) return key;
   const label = centerConceptLabel(centerId, concept);
   return concept === "BONO_CONTRIBUCION" && detail ? `${label} - ${administrativeContributionTypeLabel(detail)}` : label;
+}
+
+export function downloadAdministrativeClosurePdf(closure: AdministrativeClosure) {
+  const pdf = closure.pdf ? Uint8Array.from(closure.pdf.toUint8Array()).buffer : buildAdministrativeClosurePdf(closure);
+  const url = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `rendicion-cuotas-y-servicios-${closure.centerId.toLowerCase().replace(/_/g, "-")}-${closure.dateKey}.pdf`;
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 export function buildAdministrativeClosurePdf(closure: AdministrativeClosureDraft): ArrayBuffer {
