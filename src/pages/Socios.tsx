@@ -1057,7 +1057,7 @@ export default function Socios({ initialDni, canReadLocation }: { initialDni?: s
     try {
       const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
       if (kind === "contacts") {
-        setContactImportPreview(parseContactWorkbook(workbook, file.name));
+        setContactImportPreview(parseContactWorkbook(workbook, file.name, todayKey()));
         return;
       }
       const preview = parseMemberWorkbook(workbook, file.name, todayKey());
@@ -1073,7 +1073,7 @@ export default function Socios({ initialDni, canReadLocation }: { initialDni?: s
   async function importExcelContacts() {
     if (!canImportExcel || !user || !contactImportPreview?.valid.length || readingImport || importing) return;
     const { valid, issues, fileName } = contactImportPreview;
-    if (!window.confirm(`Se completarán los contactos de hasta ${valid.length} fichas existentes. ¿Continuar?`)) return;
+    if (!window.confirm(`Se revisarán ${valid.length} DNI. Las fichas existentes recibirán datos de contacto y se darán de alta los socios que falten. ¿Continuar?`)) return;
 
     setImporting(true);
     setImportProgress(0);
@@ -1081,7 +1081,8 @@ export default function Socios({ initialDni, canReadLocation }: { initialDni?: s
     setError("");
     setNotice("");
     const rejected = [...issues];
-    let imported = 0;
+    let created = 0;
+    let updated = 0;
     let unchanged = 0;
     try {
       const actor = { uid: user.uid, email: user.email ?? "", name: user.displayName ?? "" };
@@ -1090,50 +1091,74 @@ export default function Socios({ initialDni, canReadLocation }: { initialDni?: s
         const chunk = valid.slice(offset, offset + chunkSize);
         const result = await runTransaction(db, async (transaction) => {
           const snapshots = await Promise.all(chunk.map(async (row) => {
+            const memberRef = doc(db, "members", row.dni);
             const contactRef = doc(db, "member_contacts", row.dni);
             const [member, contact] = await Promise.all([
-              transaction.get(doc(db, "members", row.dni)),
+              transaction.get(memberRef),
               transaction.get(contactRef),
             ]);
-            return { row, member, contact, contactRef };
+            return { row, member, memberRef, contact, contactRef };
           }));
           const conflicts: ImportIssue[] = [];
+          let registered = 0;
           let saved = 0;
           let skipped = 0;
-          for (const { row, member, contact, contactRef } of snapshots) {
-            if (!member.exists() || !matchesContactIdentity(row, memberProfileFromData(row.dni, member.data()))) {
-              conflicts.push(issueFor(row, member.exists()
-                ? "El nombre o apellido difiere de la ficha del aplicativo."
-                : "El DNI no tiene una ficha registrada en el aplicativo."));
+          for (const { row, member, memberRef, contact, contactRef } of snapshots) {
+            const exists = member.exists();
+            if (exists && !matchesContactIdentity(row, memberProfileFromData(row.dni, member.data()))) {
+              conflicts.push(issueFor(row, "El nombre o apellido difiere de la ficha del aplicativo."));
               continue;
             }
             const current = readMemberContacts(contact.data());
             const { contacts, conflictingEmergency } = mergeImportedContacts(current, row.contacts);
             if (conflictingEmergency) conflicts.push(issueFor(row, "El contacto de emergencia difiere del que figura en la ficha."));
-            if (sameMemberContacts(current, contacts)) {
+            const contactChanged = !sameMemberContacts(current, contacts);
+            if (exists && !contactChanged) {
               if (!conflictingEmergency) skipped++;
               continue;
             }
-            transaction.set(contactRef, { ...contacts, updatedAt: serverTimestamp() });
+            if (!exists) {
+              const profile = memberProfileFromData(row.dni, row);
+              transaction.set(memberRef, {
+                ...profile,
+                id: row.dni,
+                name: profile.firstName,
+                ...addressLocationFields(null),
+                active: true,
+                createdAt: serverTimestamp(),
+                createdBy: actor,
+                updatedAt: serverTimestamp(),
+                updatedBy: actor,
+                importedAt: serverTimestamp(),
+                importSource: fileName,
+              });
+              registered++;
+            } else {
+              saved++;
+            }
+            if (contactChanged) {
+              transaction.set(contactRef, { ...contacts, updatedAt: serverTimestamp() });
+            }
             transaction.set(doc(collection(db, "member_audit")), {
-              dni: row.dni, actor, action: "IMPORT", source: "EXCEL_CONTACTS", sourceFile: fileName,
+              dni: row.dni, actor, action: exists ? "IMPORT" : "CREATE", source: "EXCEL_CONTACTS", sourceFile: fileName,
               sourceRow: row.sourceRow, createdAt: serverTimestamp(),
             });
-            saved++;
           }
-          return { saved, skipped, conflicts };
+          return { registered, saved, skipped, conflicts };
         });
-        imported += result.saved;
+        created += result.registered;
+        updated += result.saved;
         unchanged += result.skipped;
         rejected.push(...result.conflicts);
         setImportProgress(offset + chunk.length);
       }
       setContactImportPreview(null);
       setImportResultIssues(rejected);
-      setNotice(`Se actualizaron ${imported} fichas. ${unchanged} ya tenían los datos disponibles. ${rejected.length} filas quedaron para revisar.`);
+      setNotice(`Altas: ${created}. Fichas con contactos agregados: ${updated}. Ya completas en contactos disponibles: ${unchanged}. Filas para revisar: ${rejected.length}.`);
+      if (created) await loadMembers(true, originFilter, true);
     } catch (error) {
       setImportResultIssues(rejected);
-      setError(`La importación de contactos se detuvo después de actualizar ${imported} fichas. ${error instanceof Error ? error.message : String(error)}`);
+      setError(`La importación se detuvo luego de registrar ${created} fichas y agregar contactos a ${updated}. ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setImporting(false);
     }
@@ -1348,15 +1373,16 @@ export default function Socios({ initialDni, canReadLocation }: { initialDni?: s
       {contactImportPreview && (
         <Card title={`Importar contactos de ${contactImportPreview.fileName}`}>
           <div className="socios-import-review">
-            <div>{statusPill(`${contactImportPreview.valid.length} coincidencias aptas`, "ok")}</div>
+            <div>{statusPill(`${contactImportPreview.valid.length} filas aptas`, "ok")}</div>
+            <div>{statusPill(`${contactImportPreview.onlyInBbdd} DNI de BBDD ausentes en Hoja1`, "info")}</div>
             <div>{statusPill(`${contactImportPreview.issues.length} filas para revisar`, contactImportPreview.issues.length ? "warn" : "muted")}</div>
             <div className="socios-import-copy">
-              Se cruzó BBDD con Hoja1 por DNI y nombre. Se completarán los campos de contacto vacíos de las fichas que existan en el aplicativo.
+              El aplicativo verifica cada DNI al guardar. Si la ficha existe, completa sus campos de contacto vacíos. Si falta, registra al socio con los datos disponibles.
             </div>
             <div className="socios-form-actions">
               <button className="button" onClick={() => void importExcelContacts()}
                 disabled={importing || readingImport || contactImportPreview.valid.length === 0}>
-                {importing ? `Revisando ${importProgress} de ${contactImportPreview.valid.length}…` : "Guardar contactos"}
+                {importing ? `Revisando ${importProgress} de ${contactImportPreview.valid.length}…` : "Importar contactos y altas"}
               </button>
               {contactImportPreview.issues.length > 0 && <button className="button outline" disabled={importing}
                 onClick={() => exportImportIssues(contactImportPreview.issues)}>Descargar filas para revisar</button>}

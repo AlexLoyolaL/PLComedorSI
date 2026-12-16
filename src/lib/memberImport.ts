@@ -3,7 +3,7 @@ import { memberProfileFromData, sameMemberAddress } from "./members";
 import type { MemberProfile, ResidencyStatus } from "./members";
 import { validGeoPoint } from "./memberGeoref";
 import type { GeoPoint } from "./memberGeoref";
-import { hasMemberContacts, memberContactKeys, readMemberContacts } from "./memberContacts";
+import { memberContactKeys, readMemberContacts } from "./memberContacts";
 import type { MemberContacts } from "./memberContacts";
 
 const DNI_RE = /^[1-9]\d{6,7}$/;
@@ -30,11 +30,7 @@ export type MemberImportPreview = {
   invalidBirthDates: number;
 };
 
-export type ImportedMemberContacts = {
-  sourceRow: number;
-  dni: string;
-  firstName: string;
-  lastName: string;
+export type ImportedMemberContacts = ImportedMember & {
   contacts: MemberContacts;
 };
 
@@ -42,6 +38,7 @@ export type ContactImportPreview = {
   fileName: string;
   valid: ImportedMemberContacts[];
   issues: ImportIssue[];
+  onlyInBbdd: number;
 };
 
 const clean = (value: unknown) => String(value ?? "").trim();
@@ -83,6 +80,21 @@ function readBirthDate(value: unknown, date1904: boolean, today: string) {
   return date === expected && date <= today ? date : "";
 }
 
+function readPersonalFields(row: Record<string, unknown>, date1904: boolean, today: string) {
+  return {
+    firstName: upper(row.NOMBRE),
+    lastName: upper(row.APELLIDO),
+    birthDate: readBirthDate(row["FECHA DE NACIMIENTO"], date1904, today),
+    sex: upper(row.SEXO),
+    address: {
+      street: upper(row.CALLE),
+      number: clean(row["NUMERO DE CALLE"] ?? row["N° DE CALLE"] ?? row["Nº DE CALLE"] ?? row.NUMERO ?? row.ALTURA),
+      locality: upper(row.LOCALIDAD),
+    },
+    residencyStatus: readResidency(row.RESIDENCIA, row["DOMICILIO EN SAN ISIDRO"] ?? row["DOMICILIO EN SAN ISIDRO?"]),
+  };
+}
+
 export function issueFor(member: Pick<ImportedMember, "sourceRow" | "dni" | "firstName" | "lastName">, reason: string): ImportIssue {
   return { row: member.sourceRow, dni: member.dni, name: member.firstName, lastName: member.lastName, reason };
 }
@@ -94,7 +106,7 @@ export function matchesContactIdentity(member: Pick<ImportedMemberContacts, "fir
     && normalized(member.lastName) === normalized(profile.lastName);
 }
 
-export function parseContactWorkbook(workbook: XLSX.WorkBook, fileName: string): ContactImportPreview {
+export function parseContactWorkbook(workbook: XLSX.WorkBook, fileName: string, today: string): ContactImportPreview {
   const master = workbook.Sheets[workbook.SheetNames.find((name) => normalized(name) === "HOJA1") ?? ""];
   const source = workbook.Sheets[workbook.SheetNames.find((name) => normalized(name) === "BBDD") ?? ""];
   if (!master || !source) throw new Error("El Excel de contactos debe contener las hojas Hoja1 y BBDD.");
@@ -110,11 +122,12 @@ export function parseContactWorkbook(workbook: XLSX.WorkBook, fileName: string):
       sourceRow: typeof row.__rowNum__ === "number" ? row.__rowNum__ + 1 : index + 2,
     }));
   };
-  const masterByDni = new Map<string, { firstName: string; lastName: string } | null>();
+  const date1904 = workbook.Workbook?.WBProps?.date1904 === true;
+  const masterByDni = new Map<string, ReturnType<typeof readPersonalFields> | null>();
   for (const { row } of readRows(master, ["DNI", "NOMBRE", "APELLIDO"])) {
     const dni = readDni(row.DNI);
     if (!DNI_RE.test(dni)) continue;
-    masterByDni.set(dni, masterByDni.has(dni) ? null : { firstName: clean(row.NOMBRE), lastName: clean(row.APELLIDO) });
+    masterByDni.set(dni, masterByDni.has(dni) ? null : readPersonalFields(row, date1904, today));
   }
   const candidates: ImportedMemberContacts[] = readRows(source, [
     "NUMERO DE DOCUMENTO", "NOMBRE", "APELLIDO", "TELEFONO CELULAR", "APELLIDO Y NOMBRE DEL CONTACTO",
@@ -122,8 +135,7 @@ export function parseContactWorkbook(workbook: XLSX.WorkBook, fileName: string):
   ]).map(({ row, sourceRow }) => ({
     sourceRow,
     dni: readDni(row["NUMERO DE DOCUMENTO"]),
-    firstName: clean(row.NOMBRE),
-    lastName: clean(row.APELLIDO),
+    ...readPersonalFields(row, date1904, today),
     contacts: readMemberContacts({
       mobile: row["TELEFONO CELULAR"],
       emergencyName: row["APELLIDO Y NOMBRE DEL CONTACTO"],
@@ -134,19 +146,38 @@ export function parseContactWorkbook(workbook: XLSX.WorkBook, fileName: string):
   const counts = new Map<string, number>();
   for (const { dni } of candidates) counts.set(dni, (counts.get(dni) ?? 0) + 1);
   const issues: ImportIssue[] = [];
-  const valid = candidates.filter((member) => {
+  const valid: ImportedMemberContacts[] = [];
+  let onlyInBbdd = 0;
+  for (const member of candidates) {
     const original = masterByDni.get(member.dni);
     let reason = "";
     if (!DNI_RE.test(member.dni)) reason = "El DNI debe tener 7 u 8 dígitos.";
-    else if (original === undefined) reason = "El DNI no figura en Hoja1.";
     else if (original === null || (counts.get(member.dni) ?? 0) > 1) reason = "DNI repetido en Hoja1 o BBDD.";
-    else if (!matchesContactIdentity(member, original)) reason = "El nombre o apellido difiere entre Hoja1 y BBDD.";
-    else if (!hasMemberContacts(member.contacts)) reason = "No hay datos de contacto en esta fila.";
+    else if (!member.firstName || !member.lastName) reason = "Falta nombre o apellido en BBDD.";
+    else if (original && !matchesContactIdentity(member, original)) reason = "El nombre o apellido difiere entre Hoja1 y BBDD.";
     else if (memberContactKeys.some((key) => member.contacts[key].length > 200)) reason = "Un dato de contacto supera los 200 caracteres.";
-    if (reason) issues.push(issueFor(member, reason));
-    return !reason;
-  });
-  return { fileName, valid, issues };
+    if (reason) {
+      issues.push(issueFor(member, reason));
+      continue;
+    }
+    if (!original) {
+      onlyInBbdd++;
+      valid.push(member);
+      continue;
+    }
+    const street = original.address.street;
+    valid.push({
+      ...member,
+      birthDate: original.birthDate || member.birthDate,
+      sex: original.sex || member.sex,
+      residencyStatus: original.residencyStatus ?? member.residencyStatus,
+      address: street ? {
+        ...original.address,
+        number: original.address.number || (streetKey(street) === streetKey(member.address.street) ? member.address.number : ""),
+      } : member.address,
+    });
+  }
+  return { fileName, valid, issues, onlyInBbdd };
 }
 
 export function mergeImportedContacts(current: MemberContacts, incoming: MemberContacts) {
@@ -178,12 +209,7 @@ export function parseMemberWorkbook(workbook: XLSX.WorkBook, fileName: string, t
     const member: ImportedMember = {
       sourceRow: typeof source.__rowNum__ === "number" ? source.__rowNum__ + 1 : index + 2,
       dni: readDni(row.DNI),
-      firstName: upper(row.NOMBRE),
-      lastName: upper(row.APELLIDO),
-      birthDate: readBirthDate(row["FECHA DE NACIMIENTO"], date1904, today),
-      sex: upper(row.SEXO),
-      address: { street: upper(row.CALLE), number: clean(row["NUMERO DE CALLE"] ?? row.NUMERO ?? row.ALTURA), locality: upper(row.LOCALIDAD) },
-      residencyStatus: readResidency(row.RESIDENCIA, row["DOMICILIO EN SAN ISIDRO"]),
+      ...readPersonalFields(row, date1904, today),
     };
     if (clean(row["FECHA DE NACIMIENTO"]) && !member.birthDate) invalidBirthDates++;
     if (!DNI_RE.test(member.dni)) {
