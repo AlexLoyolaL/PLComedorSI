@@ -246,6 +246,25 @@ service cloud.firestore {
       allow delete: if isRoot();
     }
 
+    match /member_contacts/{id} {
+      allow get: if isAdministrativo() || isVisor();
+      allow create, update: if (
+          isRoot() || (isAdministrativo() && existsAfter(/databases/$(database)/documents/members/$(id)))
+        )
+        && id.matches('[0-9]{7,8}')
+        && request.resource.data.keys().hasOnly(['mobile', 'emergencyName', 'emergencyRelationship', 'emergencyMobile', 'updatedAt'])
+        && request.resource.data.mobile is string
+        && request.resource.data.mobile.size() <= 200
+        && request.resource.data.emergencyName is string
+        && request.resource.data.emergencyName.size() <= 200
+        && request.resource.data.emergencyRelationship is string
+        && request.resource.data.emergencyRelationship.size() <= 200
+        && request.resource.data.emergencyMobile is string
+        && request.resource.data.emergencyMobile.size() <= 200
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isRoot();
+    }
+
     // Solo ROOT y Directores pueden consultar las coordenadas guardadas.
     match /member_geocodes/{id} {
       allow read: if signedIn() && (

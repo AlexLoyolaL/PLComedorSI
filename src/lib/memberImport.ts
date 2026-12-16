@@ -3,6 +3,8 @@ import { memberProfileFromData, sameMemberAddress } from "./members";
 import type { MemberProfile, ResidencyStatus } from "./members";
 import { validGeoPoint } from "./memberGeoref";
 import type { GeoPoint } from "./memberGeoref";
+import { hasMemberContacts, memberContactKeys, readMemberContacts } from "./memberContacts";
+import type { MemberContacts } from "./memberContacts";
 
 const DNI_RE = /^[1-9]\d{6,7}$/;
 type Address = MemberProfile["address"];
@@ -26,6 +28,20 @@ export type MemberImportPreview = {
   valid: ImportedMember[];
   issues: ImportIssue[];
   invalidBirthDates: number;
+};
+
+export type ImportedMemberContacts = {
+  sourceRow: number;
+  dni: string;
+  firstName: string;
+  lastName: string;
+  contacts: MemberContacts;
+};
+
+export type ContactImportPreview = {
+  fileName: string;
+  valid: ImportedMemberContacts[];
+  issues: ImportIssue[];
 };
 
 const clean = (value: unknown) => String(value ?? "").trim();
@@ -67,8 +83,84 @@ function readBirthDate(value: unknown, date1904: boolean, today: string) {
   return date === expected && date <= today ? date : "";
 }
 
-function issueFor(member: ImportedMember, reason: string): ImportIssue {
+export function issueFor(member: Pick<ImportedMember, "sourceRow" | "dni" | "firstName" | "lastName">, reason: string): ImportIssue {
   return { row: member.sourceRow, dni: member.dni, name: member.firstName, lastName: member.lastName, reason };
+}
+
+export function matchesContactIdentity(member: Pick<ImportedMemberContacts, "firstName" | "lastName">,
+  profile: Pick<MemberProfile, "firstName" | "lastName">) {
+  return Boolean(member.firstName && member.lastName && profile.firstName && profile.lastName)
+    && normalized(member.firstName) === normalized(profile.firstName)
+    && normalized(member.lastName) === normalized(profile.lastName);
+}
+
+export function parseContactWorkbook(workbook: XLSX.WorkBook, fileName: string): ContactImportPreview {
+  const master = workbook.Sheets[workbook.SheetNames.find((name) => normalized(name) === "HOJA1") ?? ""];
+  const source = workbook.Sheets[workbook.SheetNames.find((name) => normalized(name) === "BBDD") ?? ""];
+  if (!master || !source) throw new Error("El Excel de contactos debe contener las hojas Hoja1 y BBDD.");
+  const readRows = (sheet: XLSX.WorkSheet, columns: string[]) => {
+    const range = XLSX.utils.decode_range(sheet["!ref"] ?? "A1");
+    const headerRange = { s: range.s, e: { r: range.s.r, c: range.e.c } };
+    const headers = (XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, range: headerRange, raw: true })[0] ?? []).map(normalized);
+    if (!columns.every((column) => headers.includes(column))) {
+      throw new Error(`Faltan columnas del padrón o de contactos. Revisá los encabezados de ${sheet === master ? "Hoja1" : "BBDD"}.`);
+    }
+    return XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "", raw: true }).map((row, index) => ({
+      row: Object.fromEntries(Object.entries(row).map(([key, value]) => [normalized(key), value])),
+      sourceRow: typeof row.__rowNum__ === "number" ? row.__rowNum__ + 1 : index + 2,
+    }));
+  };
+  const masterByDni = new Map<string, { firstName: string; lastName: string } | null>();
+  for (const { row } of readRows(master, ["DNI", "NOMBRE", "APELLIDO"])) {
+    const dni = readDni(row.DNI);
+    if (!DNI_RE.test(dni)) continue;
+    masterByDni.set(dni, masterByDni.has(dni) ? null : { firstName: clean(row.NOMBRE), lastName: clean(row.APELLIDO) });
+  }
+  const candidates: ImportedMemberContacts[] = readRows(source, [
+    "NUMERO DE DOCUMENTO", "NOMBRE", "APELLIDO", "TELEFONO CELULAR", "APELLIDO Y NOMBRE DEL CONTACTO",
+    "PARENTESCO DEL CONTACTO", "TELEFONO CELULAR DEL CONTACTO",
+  ]).map(({ row, sourceRow }) => ({
+    sourceRow,
+    dni: readDni(row["NUMERO DE DOCUMENTO"]),
+    firstName: clean(row.NOMBRE),
+    lastName: clean(row.APELLIDO),
+    contacts: readMemberContacts({
+      mobile: row["TELEFONO CELULAR"],
+      emergencyName: row["APELLIDO Y NOMBRE DEL CONTACTO"],
+      emergencyRelationship: row["PARENTESCO DEL CONTACTO"],
+      emergencyMobile: row["TELEFONO CELULAR DEL CONTACTO"],
+    }),
+  }));
+  const counts = new Map<string, number>();
+  for (const { dni } of candidates) counts.set(dni, (counts.get(dni) ?? 0) + 1);
+  const issues: ImportIssue[] = [];
+  const valid = candidates.filter((member) => {
+    const original = masterByDni.get(member.dni);
+    let reason = "";
+    if (!DNI_RE.test(member.dni)) reason = "El DNI debe tener 7 u 8 dígitos.";
+    else if (original === undefined) reason = "El DNI no figura en Hoja1.";
+    else if (original === null || (counts.get(member.dni) ?? 0) > 1) reason = "DNI repetido en Hoja1 o BBDD.";
+    else if (!matchesContactIdentity(member, original)) reason = "El nombre o apellido difiere entre Hoja1 y BBDD.";
+    else if (!hasMemberContacts(member.contacts)) reason = "No hay datos de contacto en esta fila.";
+    else if (memberContactKeys.some((key) => member.contacts[key].length > 200)) reason = "Un dato de contacto supera los 200 caracteres.";
+    if (reason) issues.push(issueFor(member, reason));
+    return !reason;
+  });
+  return { fileName, valid, issues };
+}
+
+export function mergeImportedContacts(current: MemberContacts, incoming: MemberContacts) {
+  const conflictingEmergency = Boolean(current.emergencyName && incoming.emergencyName
+    && normalized(current.emergencyName) !== normalized(incoming.emergencyName));
+  return {
+    contacts: {
+      mobile: current.mobile || incoming.mobile,
+      emergencyName: current.emergencyName || incoming.emergencyName,
+      emergencyRelationship: current.emergencyRelationship || (conflictingEmergency ? "" : incoming.emergencyRelationship),
+      emergencyMobile: current.emergencyMobile || (conflictingEmergency ? "" : incoming.emergencyMobile),
+    },
+    conflictingEmergency,
+  };
 }
 
 export function parseMemberWorkbook(workbook: XLSX.WorkBook, fileName: string, today: string): MemberImportPreview {
